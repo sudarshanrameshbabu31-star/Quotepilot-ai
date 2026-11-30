@@ -11,37 +11,84 @@ export interface AnalyzeContext {
 const TAMIL_HINTS = [
   'venum',
   'kudunga',
+  'kodunga',
   'pannungo',
+  'pannunga',
   'evlo',
   'evalo',
+  'evvalavu',
   'anna',
   'thambi',
   'motham',
   'podunga',
+  'sollunga',
+  'parunga',
+  'irukku',
+  'sari',
+  'seri',
+  'vanakkam',
+  'matrum',
+  'rendu',
+  'moonu',
+  'naalu',
+  'anju',
 ];
 const HINDI_HINTS = [
   'chahiye',
   'kitna',
+  'kitne',
   'bhejo',
   'bhaiya',
   'rupay',
+  'rupaye',
   'mila ke',
   'alag',
   'udhaar',
   'banao',
+  'batao',
+  'karo',
+  'dekho',
+  'haan',
+  'theek',
+  'namaste',
+  'paisa',
+  'paise',
+  'lagao',
+  'kardo',
 ];
 
 export function detectSpokenLanguage(text: string): 'en' | 'ta' | 'hi' | 'mixed' {
-  const hasTamil = /[\u0B80-\u0BFF]/.test(text);
-  const hasHindi = /[\u0900-\u097F]/.test(text);
-  if (hasTamil && hasHindi) return 'mixed';
-  if (hasTamil) return /[a-zA-Z]/.test(text) ? 'mixed' : 'ta';
-  if (hasHindi) return /[a-zA-Z]/.test(text) ? 'mixed' : 'hi';
+  const trimmed = text.trim();
+  if (!trimmed) return 'en';
 
-  const lower = text.toLowerCase();
-  const hasTaHint = TAMIL_HINTS.some((w) => new RegExp(`\\b${w}\\b`, 'i').test(lower));
-  const hasHiHint = HINDI_HINTS.some((w) => new RegExp(`\\b${w}\\b`, 'i').test(lower));
-  if (hasTaHint || hasHiHint) return 'mixed';
+  const tamilCount = (trimmed.match(/[\u0B80-\u0BFF]/g) ?? []).length;
+  const hindiCount = (trimmed.match(/[\u0900-\u097F]/g) ?? []).length;
+  const latinCount = (trimmed.match(/[a-zA-Z]/g) ?? []).length;
+
+  if (tamilCount > 0 && hindiCount > 0) return 'mixed';
+
+  if (tamilCount > 0) {
+    const total = tamilCount + latinCount;
+    return total > 0 && latinCount / total >= 0.35 ? 'mixed' : 'ta';
+  }
+
+  if (hindiCount > 0) {
+    const total = hindiCount + latinCount;
+    return total > 0 && latinCount / total >= 0.35 ? 'mixed' : 'hi';
+  }
+
+  const lower = trimmed.toLowerCase();
+  const taMatches = TAMIL_HINTS.filter((w) => new RegExp(`\\b${w}\\b`, 'i').test(lower)).length;
+  const hiMatches = HINDI_HINTS.filter((w) => new RegExp(`\\b${w}\\b`, 'i').test(lower)).length;
+
+  if (taMatches > 0 && hiMatches > 0) return 'mixed';
+  const wordCount = lower.split(/\s+/).filter(Boolean).length || 1;
+  if (taMatches > 0) {
+    return taMatches >= 2 || taMatches / wordCount >= 0.35 ? 'ta' : 'mixed';
+  }
+  if (hiMatches > 0) {
+    return hiMatches >= 2 || hiMatches / wordCount >= 0.35 ? 'hi' : 'mixed';
+  }
   return 'en';
 }
 

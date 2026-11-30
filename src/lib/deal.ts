@@ -34,11 +34,11 @@ export const DEAL_STATUS_LABEL: Record<DealStatus, string> = {
 
 export const DEAL_STATUS_COLOR: Record<DealStatus, string> = {
   DRAFT: 'bg-slate-100 text-slate-700 border-slate-300',
-  QUOTED: 'bg-blue-100 text-blue-800 border-blue-300',
-  ACCEPTED: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-  JOB: 'bg-indigo-100 text-indigo-800 border-indigo-300',
-  INVOICED: 'bg-amber-100 text-amber-800 border-amber-300',
-  PAID: 'bg-green-100 text-green-800 border-green-300',
+  QUOTED: 'bg-sky-50 text-sky-800 border-sky-300',
+  ACCEPTED: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+  JOB: 'bg-[#E6F3F4] text-[#084A52] border-[#94CBD1]',
+  INVOICED: 'bg-amber-50 text-amber-900 border-amber-300',
+  PAID: 'bg-emerald-100 text-emerald-900 border-emerald-400',
 };
 
 export interface InvoiceVariation {

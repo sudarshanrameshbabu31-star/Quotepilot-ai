@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   Smartphone,
   KeyRound,
+  Menu,
+  ChevronDown,
 } from 'lucide-react';
 import { DEMO_COMPANY } from '@/data/catalog';
 import {
@@ -65,6 +67,8 @@ import {
 import CallTranscriptPanel, {
   AudioSubmitPayload,
   CopilotFeedItem,
+  SpeechLocaleChoice,
+  TRY_SAYING_CHIPS,
 } from '@/components/CallTranscriptPanel';
 import MarginCoachBanner from '@/components/MarginCoachBanner';
 import QuoteWorkspace from '@/components/QuoteWorkspace';
@@ -103,8 +107,9 @@ function isCreateInvoiceCommand(text: string): boolean {
 }
 
 export default function HomePage() {
-  const [language, setLanguage] = useState<'en-IN' | 'ta-IN' | 'hi-IN'>('en-IN');
+  const [language, setLanguage] = useState<SpeechLocaleChoice>('auto');
   const [detectedLanguage, setDetectedLanguage] = useState<'en' | 'ta' | 'hi' | 'mixed'>('en');
+  const [syncedTranscript, setSyncedTranscript] = useState<{ text: string; id: number } | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [activeTab, setActiveTab] = useState<'quote' | 'khata' | 'channel'>('quote');
 
@@ -132,7 +137,26 @@ export default function HomePage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [quoteSeq, setQuoteSeq] = useState(101);
   const [sessionApiKey, setSessionApiKey] = useState('');
-  const [showKeyPopover, setShowKeyPopover] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
 
   // Deal lifecycle
   const [deal, setDeal] = useState<Deal | null>(null);
@@ -171,6 +195,15 @@ export default function HomePage() {
     [selectedCustomer, ledgerEntries]
   );
 
+  const totalReceivable = useMemo(
+    () =>
+      computeAllBalances(ledgerEntries).reduce(
+        (sum, b) => sum + Math.max(0, b.balance),
+        0
+      ),
+    [ledgerEntries]
+  );
+
   const catalogLookup = useCallback(
     (sku: string) => getEffectiveCatalogItem(sku, rateOverrides),
     [rateOverrides]
@@ -206,19 +239,25 @@ export default function HomePage() {
 
   // ─── Speech ───────────────────────────────────────────────────────────────
   const speakReply = useCallback(
-    (text: string) => {
+    (text: string, langOverride?: 'en' | 'ta' | 'hi' | 'mixed') => {
       if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       try {
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
-        u.lang = 'en-IN';
+        const activeLang = langOverride ?? detectedLanguage;
+        u.lang =
+          activeLang === 'ta'
+            ? 'ta-IN'
+            : activeLang === 'hi'
+            ? 'hi-IN'
+            : 'en-IN';
         u.rate = 1.04;
         window.speechSynthesis.speak(u);
       } catch {
         // Ignore speech synthesis failures
       }
     },
-    [isMuted]
+    [isMuted, detectedLanguage]
   );
 
   // ─── Undo ─────────────────────────────────────────────────────────────────
@@ -744,7 +783,7 @@ export default function HomePage() {
         replyText = `Ready for ${formatCustomerLabel(nextCustomer)}.`;
       }
 
-      speakReply(replyText);
+      speakReply(replyText, data.parsed.detectedLanguage);
       setFeed((prev) => [
         { id: `fd-${Date.now()}`, spokenText: text, replyText, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
         ...prev,
@@ -916,6 +955,9 @@ export default function HomePage() {
         }
 
         const spoken = data.transcript || payload.fallbackTranscript || '(voice audio)';
+        if (data.transcript) {
+          setSyncedTranscript({ text: data.transcript, id: Date.now() });
+        }
         await applyAnalyzeResult(spoken, data);
       } catch {
         if (payload.fallbackTranscript) {
@@ -955,143 +997,189 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Minimalist inline SVG Bill-Book Logo */}
-              <svg
-                width="28"
-                height="28"
-                viewBox="0 0 28 28"
-                fill="none"
-                aria-hidden="true"
-                className="shrink-0"
-              >
-                <rect x="2" y="3" width="20" height="22" rx="3" fill="#4F46E5" />
-                <rect x="6" y="3" width="16" height="22" rx="2" fill="#6366F1" />
-                <line x1="9" y1="9" x2="18" y2="9" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-                <line x1="9" y1="13.5" x2="18" y2="13.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-                <line x1="9" y1="18" x2="14.5" y2="18" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-                <circle cx="22" cy="21" r="5" fill="#10B981" />
-                <path d="M20 21l1.4 1.4 2.6-2.8" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900">
-                BolQuote AI: speak the quote
-              </h1>
-              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
-                {DEMO_COMPANY.name} · Prop: {DEMO_COMPANY.proprietor}
-              </span>
-              {engineMode === 'fallback' ? (
-                <span
-                  title={`Built-in engine active (${engineReason})`}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
-                >
-                  <Cpu className="h-3 w-3 text-slate-600" />
-                  Built-in Engine
+    <div className="min-h-screen text-[#0E1A2B]">
+      <header className="sticky top-0 z-30 border-b border-white/15 bg-[#072E34]/85 text-white backdrop-blur-xl shadow-[0_8px_24px_rgba(7,46,52,0.18)]">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Inline Bill-Book Brand Mark */}
+            <svg
+              width="34"
+              height="34"
+              viewBox="0 0 28 28"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0"
+            >
+              <rect x="2" y="3" width="20" height="22" rx="3" fill="#0F4E57" />
+              <rect x="6" y="3" width="16" height="22" rx="2" fill="#146E7A" />
+              <line x1="9" y1="9" x2="18" y2="9" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+              <line x1="9" y1="13.5" x2="18" y2="13.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+              <line x1="9" y1="18" x2="14.5" y2="18" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+              <circle cx="22" cy="21" r="5" fill="#10B981" />
+              <path d="M20 21l1.4 1.4 2.6-2.8" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base font-extrabold tracking-tight text-white sm:text-lg">
+                  BolQuote AI
+                </h1>
+                <span className="text-xs font-medium text-[#A8D5DB]">
+                  Speak the quote
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-                  <Cpu className="h-3 w-3 text-emerald-600" />
-                  Gemini Multimodal Active
+                <span className="hidden sm:inline-block rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
+                  {DEMO_COMPANY.name} · Prop: {DEMO_COMPANY.proprietor}
                 </span>
-              )}
+              </div>
+              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#B7DCE1]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+                No audio stored. Rates, quotes &amp; Customer Dues stay in browser localStorage.
+              </p>
             </div>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              No audio stored. Rates, quotes &amp; Customer Dues in browser localStorage.
-            </p>
           </div>
 
-          <div className="relative flex items-center gap-2">
+          <div ref={menuRef} className="relative">
             <button
               type="button"
-              onClick={() => setShowKeyPopover((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-                sessionApiKey
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              onClick={() => setMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/12 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/20"
             >
-              <KeyRound className="h-3.5 w-3.5" />
-              {sessionApiKey ? 'API Key Set' : 'API Key'}
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  engineMode === 'gemini' || sessionApiKey ? 'bg-[#34D399]' : 'bg-[#67E8F9]'
+                }`}
+              />
+              <Menu className="h-4 w-4" />
+              <span>Menu</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-white/75 transition-transform ${
+                  menuOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-            {showKeyPopover && (
-              <div className="absolute right-0 top-10 z-30 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
-                <p className="text-[11px] font-semibold text-slate-800 mb-1">
-                  Session-only Gemini API Key
-                </p>
-                <p className="text-[10px] text-slate-500 mb-2">
-                  Kept only in memory for this tab; never saved to disk or repo.
-                </p>
-                <input
-                  type="password"
-                  value={sessionApiKey}
-                  onChange={(e) => setSessionApiKey(e.target.value)}
-                  placeholder="AIza..."
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                />
-                <div className="mt-2 flex justify-end gap-1.5">
+
+            {menuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-12 z-40 w-80 rounded-2xl border border-white/80 bg-white/90 p-4 text-[#0E1A2B] backdrop-blur-2xl shadow-[0_20px_50px_rgba(14,26,43,0.22)]"
+              >
+                {/* Engine Status */}
+                <div className="rounded-xl border border-[#DCE5EF] bg-white/70 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0E1A2B]">
+                      <Cpu
+                        className={`h-3.5 w-3.5 ${
+                          engineMode === 'gemini' ? 'text-[#0D7A49]' : 'text-[#0A5C66]'
+                        }`}
+                      />
+                      {engineMode === 'gemini'
+                        ? 'Gemini Multimodal Active'
+                        : 'Built-in Engine'}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        engineMode === 'gemini'
+                          ? 'bg-[#E8F7F0] text-[#085A35]'
+                          : 'bg-[#E6F3F4] text-[#084A52]'
+                      }`}
+                    >
+                      {engineMode === 'gemini' ? 'Cloud Audio' : 'Offline Ready'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#4B5B70]">
+                    {engineMode === 'gemini'
+                      ? 'Live Gemini multimodal audio transcription and parsing active.'
+                      : `Zero-key deterministic parser active (${engineReason}).`}
+                  </p>
+                </div>
+
+                {/* Session-only Gemini API Key */}
+                <div className="mt-3 rounded-xl border border-[#DCE5EF] bg-white/70 p-3">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="menu-gemini-key"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0E1A2B]"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-[#0A5C66]" />
+                      Session Gemini API Key
+                    </label>
+                    {sessionApiKey ? (
+                      <span className="rounded-full bg-[#E8F7F0] px-2 py-0.5 text-[10px] font-bold text-[#085A35]">
+                        Key Set
+                      </span>
+                    ) : engineMode === 'fallback' ? (
+                      <span className="rounded-full bg-[#FEF4E4] px-2 py-0.5 text-[10px] font-bold text-[#8A4D00]">
+                        Key not set
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-[11px] text-[#4B5B70] mb-2 leading-snug">
+                    Kept only in memory for this tab; never saved to disk or repo.
+                  </p>
+                  <input
+                    id="menu-gemini-key"
+                    type="password"
+                    value={sessionApiKey}
+                    onChange={(e) => setSessionApiKey(e.target.value)}
+                    placeholder="AIza..."
+                    className="w-full rounded-lg border border-[#D4DCE6] bg-white px-2.5 py-1.5 text-xs text-[#0E1A2B] focus:border-[#0A5C66] focus:outline-none"
+                  />
+                  <div className="mt-2 flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSessionApiKey('')}
+                      className="rounded-md px-2.5 py-1 text-xs font-medium text-[#4B5B70] hover:bg-[#F3F5F8]"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMenuOpen(false)}
+                      className="rounded-md bg-[#0A5C66] px-3 py-1 text-xs font-semibold text-white hover:bg-[#084A52]"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+
+                {/* Workspace Actions */}
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#DCE5EF] pt-3">
                   <button
                     type="button"
                     onClick={() => {
-                      setSessionApiKey('');
-                      setShowKeyPopover(false);
+                      handleUndo();
+                      setMenuOpen(false);
                     }}
-                    className="rounded px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                    disabled={undoStack.length === 0}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4DCE6] bg-white/80 px-3 py-2 text-xs font-semibold text-[#0E1A2B] transition hover:bg-white disabled:opacity-40"
                   >
-                    Clear
+                    <Undo2 className="h-3.5 w-3.5" />
+                    Undo{undoStack.length > 0 ? ` (${undoStack.length})` : ''}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowKeyPopover(false)}
-                    className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                    onClick={() => {
+                      handleClearData();
+                      setMenuOpen(false);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5B7B7] bg-[#FDECEC] px-3 py-2 text-xs font-semibold text-[#9E1C1C] transition hover:bg-[#FAD6D6]"
                   >
-                    Done
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear data
                   </button>
                 </div>
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => handleUndo()}
-              disabled={undoStack.length === 0}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              Undo
-            </button>
-            <button
-              type="button"
-              onClick={handleClearData}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Clear data
-            </button>
           </div>
         </div>
-        {engineMode === 'fallback' && !sessionApiKey && (
-          <div className="border-t border-slate-100 bg-slate-50 px-4 py-1.5 text-center text-[11px] text-slate-600">
-            Running Built-in Engine (add <code className="font-mono">GEMINI_API_KEY</code> or click{' '}
-            <button
-              type="button"
-              onClick={() => setShowKeyPopover(true)}
-              className="font-semibold text-indigo-700 underline"
-            >
-              API Key
-            </button>{' '}
-            for live multilingual Gemini audio)
-          </div>
-        )}
       </header>
 
       {/* Disambiguation / Missing Price Prompt */}
       {(disambiguationMatches.length > 0 || pendingMissingPrompt) && (
-        <div className="mx-auto max-w-7xl px-4 pt-3 space-y-2">
+        <div className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6 space-y-2">
           {disambiguationMatches.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-950">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#94CBD1] bg-[#E6F3F4] px-4 py-2.5 text-xs text-[#04282D]">
               <span className="font-semibold">
                 Which {disambiguationMatches[0].name}? (Tap or say the area)
               </span>
@@ -1104,7 +1192,7 @@ export default function HomePage() {
                       setSelectedCustomerId(m.id);
                       setDisambiguationMatches([]);
                     }}
-                    className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+                    className="rounded-lg bg-[#0A5C66] px-3 py-1 text-xs font-semibold text-white hover:bg-[#084A52]"
                   >
                     {formatCustomerLabel(m)}
                   </button>
@@ -1113,19 +1201,21 @@ export default function HomePage() {
             </div>
           )}
           {pendingMissingPrompt && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950">
+            <div className="rounded-xl border border-[#F5D0A9] bg-[#FEF4E4] px-4 py-2.5 text-xs font-semibold text-[#7C4000]">
               {pendingMissingPrompt}
             </div>
           )}
         </div>
       )}
 
-      <main className="mx-auto grid max-w-7xl grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-12">
-        <div className="lg:col-span-4">
+      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12">
+        <div className="lg:col-span-4 lg:sticky lg:top-[76px] lg:self-start">
           <CallTranscriptPanel
             language={language}
             onLanguageChange={setLanguage}
             detectedLanguage={detectedLanguage}
+            onDetectedLanguageChange={setDetectedLanguage}
+            syncedTranscript={syncedTranscript}
             isMuted={isMuted}
             onToggleMute={() => setIsMuted((m) => !m)}
             isAnalyzing={isAnalyzing}
@@ -1142,35 +1232,56 @@ export default function HomePage() {
             appliedInterpretation={appliedInterpretation}
             onRateDecision={applyRateDecision}
             onUpdateAllStaleRates={handleUpdateAllStaleRates}
+            onApplyCounterOffer={(amt) => {
+              pushUndoSnapshot();
+              setFinalTotal(amt);
+            }}
           />
 
-          {/* Tab bar */}
-          <div className="flex items-center gap-2 border-b border-slate-200">
+          {/* Segmented Workspace Tabs */}
+          <div className="glass-panel inline-flex flex-wrap items-center gap-1 rounded-2xl p-1">
             <button
               type="button"
               onClick={() => setActiveTab('quote')}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 activeTab === 'quote'
-                  ? 'border-indigo-600 text-indigo-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#0A5C66] text-white'
+                  : 'text-[#4B5B70] hover:bg-[#F3F5F8] hover:text-[#0E1A2B]'
               }`}
             >
               <FileText className="h-3.5 w-3.5" />
               Quote &amp; Job Costing
+              {evaluation.lines.length > 0 && (
+                <span
+                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    activeTab === 'quote'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#E6F3F4] text-[#084A52]'
+                  }`}
+                >
+                  {evaluation.lines.length}
+                </span>
+              )}
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('channel')}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 activeTab === 'channel'
-                  ? 'border-indigo-600 text-indigo-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#0A5C66] text-white'
+                  : 'text-[#4B5B70] hover:bg-[#F3F5F8] hover:text-[#0E1A2B]'
               }`}
             >
               <Smartphone className="h-3.5 w-3.5" />
               Deal &amp; WhatsApp
               {deal && deal.status !== 'DRAFT' && (
-                <span className="ml-1 rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                <span
+                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    activeTab === 'channel'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#E6F3F4] text-[#084A52]'
+                  }`}
+                >
                   {deal.status}
                 </span>
               )}
@@ -1178,14 +1289,25 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setActiveTab('khata')}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 activeTab === 'khata'
-                  ? 'border-indigo-600 text-indigo-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#0A5C66] text-white'
+                  : 'text-[#4B5B70] hover:bg-[#F3F5F8] hover:text-[#0E1A2B]'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
               Customer Dues ({ledgerEntries.length})
+              {totalReceivable > 0 && (
+                <span
+                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    activeTab === 'khata'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#FDECEC] text-[#9E1C1C]'
+                  }`}
+                >
+                  {formatINR(totalReceivable, 0)}
+                </span>
+              )}
             </button>
           </div>
 
@@ -1209,6 +1331,11 @@ export default function HomePage() {
               isPreview={isPreview}
               onGenerateQuote={handleGenerateQuote}
               onQrDataUrl={setQrDataUrl}
+              onLoadQuickDemo={() => {
+                const sample = TRY_SAYING_CHIPS[0];
+                setSyncedTranscript({ text: sample.text, id: Date.now() });
+                handleRunTranscript(sample.text);
+              }}
               onQuoteSaved={() => {
                 // Handled internally via onGenerateQuote
               }}
@@ -1216,34 +1343,38 @@ export default function HomePage() {
           )}
 
           {activeTab === 'channel' && (
-            <div className="space-y-4">
-              <DealLifecyclePanel
-                deal={deal}
-                evaluation={evaluation}
-                customer={selectedCustomer}
-                quoteNumber={quoteNumber}
-                qrDataUrl={qrDataUrl}
-                isPreview={isPreview}
-                onConfirmSend={handleConfirmSend}
-                onRecordAdvance={handleRecordAdvance}
-                onCreateInvoice={handleCreateInvoice}
-                onAddVariation={handleAddVariation}
-                onDownloadPdf={() =>
-                  generateQuotationPdf({
-                    quoteNumber,
-                    customer: selectedCustomer,
-                    evaluation,
-                    qrDataUrl,
-                  })
-                }
-                onOpenWhatsApp={handleOpenWhatsApp}
-              />
-              <SimulatedWhatsApp
-                deal={deal}
-                sentPayload={sentPayload}
-                onCustomerAccepted={handleCustomerAccepted}
-                onCustomerRejected={handleCustomerRejected}
-              />
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
+              <div className="xl:col-span-7">
+                <DealLifecyclePanel
+                  deal={deal}
+                  evaluation={evaluation}
+                  customer={selectedCustomer}
+                  quoteNumber={quoteNumber}
+                  qrDataUrl={qrDataUrl}
+                  isPreview={isPreview}
+                  onConfirmSend={handleConfirmSend}
+                  onRecordAdvance={handleRecordAdvance}
+                  onCreateInvoice={handleCreateInvoice}
+                  onAddVariation={handleAddVariation}
+                  onDownloadPdf={() =>
+                    generateQuotationPdf({
+                      quoteNumber,
+                      customer: selectedCustomer,
+                      evaluation,
+                      qrDataUrl,
+                    })
+                  }
+                  onOpenWhatsApp={handleOpenWhatsApp}
+                />
+              </div>
+              <div className="xl:col-span-5">
+                <SimulatedWhatsApp
+                  deal={deal}
+                  sentPayload={sentPayload}
+                  onCustomerAccepted={handleCustomerAccepted}
+                  onCustomerRejected={handleCustomerRejected}
+                />
+              </div>
             </div>
           )}
 

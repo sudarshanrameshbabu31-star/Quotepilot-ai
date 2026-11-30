@@ -1,7 +1,29 @@
+# Dependencies & build output
 node_modules
 .next
+out
+dist
+coverage
+*.tsbuildinfo
+
+# Version control & editor files
 .git
+.gitignore
+.vscode
+.idea
+
+# Environment & secrets
 .env
-.env*.local
+.env.*
+!.env.example
+
+# Docs & container metadata (keep cache clean)
+README.md
+SPEC.md
+Dockerfile
+docker-compose.yml
+.dockerignore
 scripts
 npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*

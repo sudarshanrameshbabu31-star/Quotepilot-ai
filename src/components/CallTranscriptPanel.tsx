@@ -1,10 +1,14 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Play, Volume2, VolumeX, Sparkles } from 'lucide-react';
+import { Mic, MicOff, Play, Volume2, VolumeX, Sparkles, RotateCcw } from 'lucide-react';
+import { detectSpokenLanguage } from '@/lib/fallbackParser';
+
+export type SpeechLocaleChoice = 'auto' | 'en-IN' | 'ta-IN' | 'hi-IN';
 
 export interface TrySayingChip {
   id: string;
+  langBadge: string;
   trade: string;
   text: string;
 }
@@ -12,17 +16,20 @@ export interface TrySayingChip {
 export const TRY_SAYING_CHIPS: TrySayingChip[] = [
   {
     id: 'chip-en-solar',
-    trade: 'English · Solar 3kW',
+    langBadge: 'EN',
+    trade: 'Solar 3kW Turnkey + Install',
     text: 'Quote for Surya Avadi: 1 3kW solar rooftop system and installation commissioning, check margin at 205000 all in',
   },
   {
     id: 'chip-ta-cctv',
-    trade: 'தமிழ் · CCTV & Cable',
+    langBadge: 'தமிழ்',
+    trade: 'CCTV & 50m Cable',
     text: 'கார்த்திக் அம்பத்தூர்: 2 சிசிடிவி கேமரா சுவிட்ச்போர்டு செட்டப் மற்றும் 50 மீட்டர் கேபிள் கொட்டேஷன் போடுங்க',
   },
   {
     id: 'chip-hi-b2b',
-    trade: 'हिन्दी · B2B 90k IGST',
+    langBadge: 'हिन्दी',
+    trade: 'B2B 90k Inverter (IGST)',
     text: 'कावेरी फैक्ट्री के लिए 1 बी2बी इन्वर्टर और बैटरी पैक का कोटेशन बनाओ, कस्टमर 95000 ऑल इन मांग रहा है, मार्जिन चेक करो',
   },
 ];
@@ -68,9 +75,11 @@ export interface AudioSubmitPayload {
 }
 
 interface CallTranscriptPanelProps {
-  language: 'en-IN' | 'ta-IN' | 'hi-IN';
-  onLanguageChange: (lang: 'en-IN' | 'ta-IN' | 'hi-IN') => void;
+  language: SpeechLocaleChoice;
+  onLanguageChange: (lang: SpeechLocaleChoice) => void;
   detectedLanguage: 'en' | 'ta' | 'hi' | 'mixed';
+  onDetectedLanguageChange?: (lang: 'en' | 'ta' | 'hi' | 'mixed') => void;
+  syncedTranscript?: { text: string; id: number } | null;
   isMuted: boolean;
   onToggleMute: () => void;
   isAnalyzing: boolean;
@@ -85,6 +94,30 @@ const LANG_LABEL: Record<'en' | 'ta' | 'hi' | 'mixed', string> = {
   hi: 'Hindi',
   mixed: 'Mixed (EN/TA/HI)',
 };
+
+const LOCALE_OPTIONS: { value: SpeechLocaleChoice; label: string; title: string }[] = [
+  { value: 'auto', label: 'Auto', title: 'Auto-detect spoken language' },
+  { value: 'en-IN', label: 'EN', title: 'Lock browser speech to English (India)' },
+  { value: 'ta-IN', label: 'TA', title: 'Lock browser speech to Tamil (India)' },
+  { value: 'hi-IN', label: 'HI', title: 'Lock browser speech to Hindi (India)' },
+];
+
+function resolveRecognitionLocale(
+  choice: SpeechLocaleChoice,
+  detected: 'en' | 'ta' | 'hi' | 'mixed'
+): 'en-IN' | 'ta-IN' | 'hi-IN' {
+  if (choice !== 'auto') return choice;
+  if (detected === 'ta') return 'ta-IN';
+  if (detected === 'hi') return 'hi-IN';
+  if (typeof navigator !== 'undefined' && navigator.language) {
+    const nav = navigator.language.toLowerCase();
+    if (nav.startsWith('ta')) return 'ta-IN';
+    if (nav.startsWith('hi')) return 'hi-IN';
+  }
+  return 'en-IN';
+}
+
+const EQUALIZER_WEIGHTS = [0.4, 0.72, 0.55, 0.95, 0.68, 1, 0.78, 0.48, 0.88, 0.62, 0.84, 0.44];
 
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -103,6 +136,8 @@ export default function CallTranscriptPanel({
   language,
   onLanguageChange,
   detectedLanguage,
+  onDetectedLanguageChange,
+  syncedTranscript,
   isMuted,
   onToggleMute,
   isAnalyzing,
@@ -125,6 +160,14 @@ export default function CallTranscriptPanel({
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
   const finalBufferRef = useRef('');
   const interimRef = useRef('');
+
+  useEffect(() => {
+    if (syncedTranscript?.text) {
+      finalBufferRef.current = syncedTranscript.text;
+      setInterimText('');
+      setDraft(syncedTranscript.text);
+    }
+  }, [syncedTranscript]);
 
   const cleanupAudioGraph = () => {
     if (rafRef.current !== null) {
@@ -156,7 +199,7 @@ export default function CallTranscriptPanel({
     };
   }, []);
 
-  const startParallelSpeechRecognition = (langCode: 'en-IN' | 'ta-IN' | 'hi-IN') => {
+  const startParallelSpeechRecognition = (choice: SpeechLocaleChoice) => {
     if (typeof window === 'undefined') return;
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
@@ -167,7 +210,7 @@ export default function CallTranscriptPanel({
 
     try {
       const rec = new SpeechRec();
-      rec.lang = langCode;
+      rec.lang = resolveRecognitionLocale(choice, detectedLanguage);
       rec.continuous = true;
       rec.interimResults = true;
       rec.onresult = (event) => {
@@ -183,6 +226,10 @@ export default function CallTranscriptPanel({
         interimRef.current = interim.trim();
         setDraft(finalBufferRef.current);
         setInterimText(interimRef.current);
+        const liveCombined = `${finalBufferRef.current} ${interimRef.current}`.trim();
+        if (liveCombined && onDetectedLanguageChange) {
+          onDetectedLanguageChange(detectSpokenLanguage(liveCombined));
+        }
       };
       rec.onerror = () => {
         // Silent — MediaRecorder is primary
@@ -211,7 +258,6 @@ export default function CallTranscriptPanel({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStreamRef.current = stream;
 
-      // Live Web Audio API volume bar
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -238,7 +284,6 @@ export default function CallTranscriptPanel({
         tick();
       }
 
-      // MediaRecorder (audio/webm with audio/mp4 fallback)
       const mimeType =
         typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
           ? 'audio/webm'
@@ -260,7 +305,6 @@ export default function CallTranscriptPanel({
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
 
-      // Single clean SpeechRecognition session as zero-key fallback
       startParallelSpeechRecognition(language);
     } catch (err) {
       cleanupAudioGraph();
@@ -340,67 +384,72 @@ export default function CallTranscriptPanel({
     setInterimText('');
     finalBufferRef.current = chip.text;
     setDraft(chip.text);
+    onDetectedLanguageChange?.(detectSpokenLanguage(chip.text));
     await onRunTranscript(chip.text);
   };
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+    <section className="glass-panel flex flex-col rounded-2xl overflow-hidden">
+      {/* Desk Header */}
+      <div className="glass-header-bar flex flex-wrap items-center justify-between gap-2 px-4 py-3.5">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="text-[15px] font-bold tracking-[-0.01em] text-[#0E1A2B]">
             Voice &amp; Quote Console
           </h2>
-          <p className="text-xs text-slate-500">
-            Speak in English, Tamil, or Hindi — auto-detected.
+          <p className="text-xs text-[#4B5B70]">
+            Auto-detects English, Tamil, or Hindi speech
           </p>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700">
-            {LANG_LABEL[detectedLanguage]}
+          <span
+            title="Auto-detected spoken language"
+            className="rounded-md bg-[#E6F3F4] px-2 py-1 text-[11px] font-semibold text-[#084A52]"
+          >
+            {language === 'auto' ? `Auto · ${LANG_LABEL[detectedLanguage]}` : LANG_LABEL[detectedLanguage]}
           </span>
           <button
             type="button"
             onClick={onToggleMute}
             title={isMuted ? 'Unmute voice reply' : 'Mute voice reply'}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#DDE3EC] bg-white px-2.5 py-1 text-xs font-medium text-[#0E1A2B] transition hover:bg-[#F3F5F8]"
           >
             {isMuted ? (
-              <VolumeX className="h-3.5 w-3.5 text-rose-600" />
+              <VolumeX className="h-3.5 w-3.5 text-[#C62828]" />
             ) : (
-              <Volume2 className="h-3.5 w-3.5 text-emerald-600" />
+              <Volume2 className="h-3.5 w-3.5 text-[#0D7A49]" />
             )}
-            {isMuted ? 'Muted' : 'Voice On'}
+            <span>{isMuted ? 'Muted' : 'Voice On'}</span>
           </button>
         </div>
       </div>
 
-      {/* Fallback speech hint + Mic controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-          {(['en-IN', 'ta-IN', 'hi-IN'] as const).map((code) => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => onLanguageChange(code)}
-              title="Fallback browser speech language (Gemini auto-detects)"
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                language === code
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-white'
-              }`}
-            >
-              {code}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-col gap-3.5 p-4">
+        {/* Mic & Language Control Bar */}
+        <div className="glass-sub flex flex-wrap items-center justify-between gap-2 rounded-xl p-2">
+          <div className="inline-flex rounded-lg bg-white/80 p-0.5 border border-white/80">
+            {LOCALE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onLanguageChange(opt.value)}
+                title={opt.title}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  language === opt.value
+                    ? 'bg-[#0A5C66] text-white'
+                    : 'text-[#4B5B70] hover:text-[#0E1A2B]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
-        <div className="flex items-center gap-2">
           {!isRecording ? (
             <button
               type="button"
               onClick={handleStartMic}
               disabled={isAnalyzing}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A5C66] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#084A52] disabled:opacity-50"
             >
               <Mic className="h-3.5 w-3.5" />
               Start Mic
@@ -409,126 +458,179 @@ export default function CallTranscriptPanel({
             <button
               type="button"
               onClick={handleStopAndRun}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white animate-pulse hover:bg-rose-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#C62828] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#A61B1B]"
             >
               <MicOff className="h-3.5 w-3.5" />
               Stop &amp; Run
             </button>
           )}
         </div>
-      </div>
 
-      {/* Live Web Audio Volume Bar */}
-      {isRecording && (
-        <div className="space-y-1 rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-2">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-800">
-            <span>Recording audio… speak naturally</span>
-            <span>{volumePct}%</span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-indigo-100">
-            <div
-              className="h-full rounded-full bg-indigo-600 transition-all duration-75"
-              style={{ width: `${Math.max(6, volumePct)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {micNotice && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          {micNotice}
-        </div>
-      )}
-
-      {/* Editable Transcript Box */}
-      <form onSubmit={handleRunManual} className="space-y-2">
-        <textarea
-          rows={3}
-          aria-label="Spoken or typed quote command"
-          value={interimText ? `${draft} ${interimText}`.trim() : draft}
-          onChange={(e) => {
-            finalBufferRef.current = e.target.value;
-            setInterimText('');
-            setDraft(e.target.value);
-          }}
-          placeholder='Speak or type in English, தமிழ், or हिन्दी…'
-          className="w-full rounded-lg border border-slate-300 p-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
-        />
-        <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              finalBufferRef.current = '';
-              setInterimText('');
-              setDraft('');
-            }}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-          >
-            Clear
-          </button>
-          <button
-            type="submit"
-            disabled={isAnalyzing || (!draft.trim() && !interimText.trim())}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5" />
-            {isAnalyzing ? 'Analyzing…' : 'Run'}
-          </button>
-        </div>
-      </form>
-
-      {/* 3 Built-in Multilingual Samples (EN + TA + HI) */}
-      <div className="space-y-1.5 border-t border-slate-100 pt-3">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-          3 Built-in Multilingual Demos (EN · தமிழ் · हिन्दी)
-        </div>
-        <div className="grid grid-cols-1 gap-1.5">
-          {TRY_SAYING_CHIPS.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => handleChipClick(chip)}
-              disabled={isAnalyzing}
-              className="rounded-lg border border-indigo-200 bg-indigo-50/30 p-2 text-left transition hover:border-indigo-400 hover:bg-indigo-50/70 disabled:opacity-50"
-            >
-              <span className="inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-800">
-                {chip.trade}
+        {/* Live Web Audio Visualizer */}
+        {isRecording && (
+          <div className="rounded-xl border border-[#94CBD1] bg-[#E6F3F4]/70 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[#06383E]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#C62828] animate-pulse" />
+                Listening… speak naturally
               </span>
-              <p className="mt-1 text-xs text-slate-700 leading-snug">{chip.text}</p>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Copilot Reply Feed */}
-      <div className="space-y-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 min-h-[140px] max-h-[260px]">
-        {feed.length === 0 ? (
-          <p className="py-5 text-center text-xs text-slate-400">
-            Click Start Mic to record, or tap any demo sample above.
-          </p>
-        ) : (
-          feed.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs space-y-1"
-            >
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span>
-                  {item.engine} · {LANG_LABEL[item.detectedLanguage]}
-                </span>
-                <span>
-                  {new Date(item.timestamp).toLocaleTimeString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-              <p className="font-medium text-slate-800">&ldquo;{item.spokenText}&rdquo;</p>
-              <p className="text-indigo-700 font-medium">{item.replyText}</p>
+              <span className="tabular-nums">{volumePct}%</span>
             </div>
-          ))
+            <div className="mt-2 flex h-6 items-end gap-1" aria-hidden="true">
+              {EQUALIZER_WEIGHTS.map((weight, idx) => {
+                const heightPct = Math.max(18, Math.min(100, Math.round(volumePct * weight + 14)));
+                return (
+                  <span
+                    key={idx}
+                    className="flex-1 rounded-full bg-[#0A5C66] transition-all duration-75"
+                    style={{ height: `${heightPct}%` }}
+                  />
+                );
+              })}
+            </div>
+          </div>
         )}
+
+        {micNotice && (
+          <div className="rounded-xl border border-[#F5D0A9] bg-[#FEF4E4] px-3 py-2 text-xs text-[#7C4000]">
+            {micNotice}
+          </div>
+        )}
+
+        {/* Editable Transcript Box */}
+        <form onSubmit={handleRunManual} className="space-y-2">
+          <textarea
+            rows={3}
+            aria-label="Spoken or typed quote command"
+            value={interimText ? `${draft} ${interimText}`.trim() : draft}
+            onChange={(e) => {
+              const val = e.target.value;
+              finalBufferRef.current = val;
+              setInterimText('');
+              setDraft(val);
+              if (val.trim() && onDetectedLanguageChange) {
+                onDetectedLanguageChange(detectSpokenLanguage(val));
+              }
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                const combined = `${draft} ${interimText}`.trim();
+                if (combined && !isAnalyzing) {
+                  setInterimText('');
+                  onRunTranscript(combined);
+                }
+              }
+            }}
+            placeholder="Speak or type in English, தமிழ், or हिन्दी…"
+            className="w-full rounded-xl border border-[#D4DCE6] bg-white px-3 py-2.5 text-[13px] leading-relaxed text-[#0E1A2B] placeholder:text-[#8695A8] focus:border-[#0A5C66] focus:outline-none"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-[#708096]">Ctrl/Cmd + Enter to run</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  finalBufferRef.current = '';
+                  setInterimText('');
+                  setDraft('');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#DDE3EC] bg-white px-2.5 py-1.5 text-xs font-medium text-[#4B5B70] transition hover:bg-[#F3F5F8]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Clear
+              </button>
+              <button
+                type="submit"
+                disabled={isAnalyzing || (!draft.trim() && !interimText.trim())}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E1A2B] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1E2E45] disabled:opacity-45"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {isAnalyzing ? 'Analyzing…' : 'Run Quote'}
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* 3 Built-in Multilingual Samples */}
+        <div className="space-y-2 border-t border-[#E8EDF3] pt-3">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0E1A2B]">
+              <Sparkles className="h-3.5 w-3.5 text-[#0A5C66]" />
+              Multilingual Live Scenarios
+            </span>
+            <span className="text-[11px] text-[#708096]">Tap to run</span>
+          </div>
+          <div className="grid grid-cols-1 gap-2">
+            {TRY_SAYING_CHIPS.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => handleChipClick(chip)}
+                disabled={isAnalyzing}
+                className="glass-sub group rounded-xl p-2.5 text-left transition hover:border-[#0A5C66]/60 hover:bg-white/85 disabled:opacity-50"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-[#0A5C66]/10 px-1.5 py-0.5 text-[11px] font-bold text-[#084A52]">
+                      {chip.langBadge}
+                    </span>
+                    <span className="text-xs font-semibold text-[#0E1A2B] group-hover:text-[#084A52]">
+                      {chip.trade}
+                    </span>
+                  </div>
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white border border-[#D4DCE6] text-[#4B5B70] transition group-hover:border-[#0A5C66] group-hover:bg-[#0A5C66] group-hover:text-white">
+                    <Play className="h-2.5 w-2.5 fill-current" />
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs leading-snug text-[#4B5B70]">{chip.text}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Copilot Reply Feed */}
+        <div className="space-y-2 border-t border-[#E8EDF3] pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#0E1A2B]">Copilot Log</span>
+            {feed.length > 0 && (
+              <span className="text-[11px] text-[#708096] tabular-nums">
+                {feed.length} {feed.length === 1 ? 'entry' : 'entries'}
+              </span>
+            )}
+          </div>
+          <div className="glass-sub thin-scroll space-y-2 overflow-y-auto rounded-xl p-2.5 min-h-[128px] max-h-[240px]">
+            {feed.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[#708096]">
+                Record audio, type a request, or tap a scenario above.
+              </p>
+            ) : (
+              feed.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-[#E2E8F0] bg-white p-2.5 text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[#708096]">
+                    <span className="font-medium">
+                      {item.engine === 'gemini' ? 'Gemini Audio' : 'Built-in Engine'} ·{' '}
+                      {LANG_LABEL[item.detectedLanguage]}
+                    </span>
+                    <span className="tabular-nums">
+                      {new Date(item.timestamp).toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-[#0E1A2B] leading-snug">&ldquo;{item.spokenText}&rdquo;</p>
+                  <p className="rounded-md bg-[#E6F3F4]/70 px-2 py-1 font-medium text-[#06383E]">
+                    {item.replyText}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );

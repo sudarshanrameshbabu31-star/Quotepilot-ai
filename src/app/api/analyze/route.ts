@@ -176,8 +176,8 @@ function buildGeminiPrompt(transcript: string | undefined, isAudio: boolean, con
   return [
     'You are BolQuote AI command parser for "Solar Tech, Avadi, Chennai" (Proprietor: Ramesh).',
     isAudio
-      ? 'Listen to the attached audio clip. Auto-detect spoken language (en, ta, hi, or mixed) with zero manual language switching. Return a clean `transcript` of what was spoken AND the structured `commands` array.'
-      : 'Turn the owner text into structured commands AND echo the `transcript`.',
+      ? 'Listen to the attached audio clip. Automatically detect the spoken language (en, ta, hi, or mixed — including Tanglish and Hinglish) with zero manual language switching. Return a clean `transcript` in the spoken language/script AND the structured `commands` array.'
+      : 'Auto-detect the language of the owner text (en, ta, hi, or mixed — including Tanglish and Hinglish), turn it into structured `commands`, AND echo the `transcript`.',
     'STRICT RULES:',
     '- NEVER calculate totals, GST, or invent prices or outside SKUs.',
     '- Strictly map fuzzy spoken phrases (e.g. "solar installation 3 kW", "camera and switch board", "90k inverter battery", "plumber") ONLY to one of the 6 SKU IDs below.',
@@ -329,7 +329,10 @@ export async function POST(req: NextRequest) {
       if (reParsed.commands.length > 0) {
         return NextResponse.json(
           {
-            parsed: reParsed,
+            parsed: {
+              ...reParsed,
+              detectedLanguage: sanitized.parsed.detectedLanguage || reParsed.detectedLanguage,
+            },
             transcript: sanitized.transcript,
             engine: 'gemini',
           },

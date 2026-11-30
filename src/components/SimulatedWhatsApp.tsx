@@ -4,7 +4,7 @@
  * SimulatedWhatsApp.tsx
  *
  * Side-by-side Owner / "Customer's phone (simulated)" view.
- * Label: "Simulated. No real WhatsApp messages are sent."
+ * Label: "Simulated — no real WhatsApp messages sent."
  * After Confirm, shows the quote summary, PDF card, UPI QR,
  * Accept / Reject buttons, and a customer text-reply input.
  */
@@ -35,7 +35,7 @@ interface SimulatedWhatsAppProps {
 function StatusPill({ status }: { status: DealStatus }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${DEAL_STATUS_COLOR[status]}`}
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${DEAL_STATUS_COLOR[status]}`}
     >
       {DEAL_STATUS_LABEL[status]}
     </span>
@@ -45,7 +45,7 @@ function StatusPill({ status }: { status: DealStatus }) {
 function TimeLabel({ ts }: { ts: string }) {
   const d = new Date(ts);
   return (
-    <span className="text-[10px] text-slate-400 ml-1">
+    <span className="text-[10px] text-[#708096] ml-1 tabular-nums">
       {d.getHours().toString().padStart(2, '0')}:{d.getMinutes().toString().padStart(2, '0')}
     </span>
   );
@@ -65,53 +65,57 @@ function QuoteCard({
   rejected: boolean;
 }) {
   return (
-    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 max-w-[260px] shadow-sm">
-      <div className="flex items-center gap-1.5 mb-2">
-        <MessageCircle className="h-3.5 w-3.5 text-emerald-700" />
-        <span className="text-xs font-bold text-emerald-900">Quote Ready</span>
+    <div className="rounded-xl border border-[#B4DFC9] bg-[#F2FBF6] p-3 max-w-[260px]">
+      <div className="flex items-center gap-1.5 mb-1.5">
+        <MessageCircle className="h-3.5 w-3.5 text-[#0D7A49]" />
+        <span className="text-xs font-bold text-[#085A35]">Quote Ready</span>
       </div>
-      <p className="text-xs text-slate-700 font-semibold mb-0.5">{payload.customerName}</p>
-      <p className="text-[11px] text-slate-500 mb-2 leading-snug">{payload.scope}</p>
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs text-slate-700">Total</span>
-        <span className="text-sm font-bold text-slate-900">{formatINR(payload.grandTotal, 0)}</span>
+      <p className="text-xs text-[#0E1A2B] font-semibold mb-0.5">{payload.customerName}</p>
+      <p className="text-[11px] text-[#4B5B70] mb-2 leading-snug">{payload.scope}</p>
+      <div className="flex items-center justify-between mb-1 tabular-nums">
+        <span className="text-xs text-[#4B5B70]">Total</span>
+        <span className="text-sm font-bold text-[#0E1A2B]">{formatINR(payload.grandTotal, 0)}</span>
       </div>
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs text-slate-500">40% Advance</span>
-        <span className="text-xs font-semibold text-emerald-700">{formatINR(payload.advance40, 0)}</span>
+      <div className="flex items-center justify-between mb-2.5 tabular-nums">
+        <span className="text-xs text-[#4B5B70]">40% Advance</span>
+        <span className="text-xs font-bold text-[#085A35]">{formatINR(payload.advance40, 0)}</span>
       </div>
 
-      {/* UPI QR placeholder */}
-      <div className="flex items-center gap-2 rounded-lg bg-white border border-slate-200 px-2 py-1.5 mb-3">
-        <div className="h-10 w-10 flex items-center justify-center rounded bg-slate-100 text-[8px] text-slate-500 text-center leading-tight">
-          UPI QR<br />(demo)
+      {/* UPI QR summary */}
+      <div className="flex items-center gap-2 rounded-lg bg-white border border-[#DDE3EC] px-2 py-1.5 mb-2.5">
+        <div className="h-10 w-10 shrink-0 flex items-center justify-center rounded bg-[#F3F5F8] text-[8px] font-medium text-[#4B5B70] text-center leading-tight">
+          UPI QR
+          <br />
+          (demo)
         </div>
-        <div className="text-[10px] text-slate-500 leading-tight">
-          <div className="font-semibold text-slate-700">{DEMO_COMPANY.upiName}</div>
+        <div className="text-[10px] text-[#4B5B70] leading-tight">
+          <div className="font-semibold text-[#0E1A2B]">{DEMO_COMPANY.upiName}</div>
           <div>{DEMO_COMPANY.upiVpa}</div>
-          <div className="text-amber-600">Payment not auto-confirmed in this MVP</div>
+          <div className="text-[#8A4D00]">Payment not auto-confirmed in this MVP</div>
         </div>
       </div>
 
       {accepted ? (
-        <div className="flex items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+        <div className="flex items-center gap-1.5 rounded-lg bg-[#E8F7F0] px-3 py-1.5 text-xs font-semibold text-[#085A35]">
           <CheckCheck className="h-3.5 w-3.5" /> Accepted
         </div>
       ) : rejected ? (
-        <div className="flex items-center gap-1.5 rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-800">
+        <div className="flex items-center gap-1.5 rounded-lg bg-[#FDECEC] px-3 py-1.5 text-xs font-semibold text-[#9E1C1C]">
           <X className="h-3.5 w-3.5" /> Rejected
         </div>
       ) : (
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={onAccept}
-            className="flex-1 rounded-lg bg-emerald-600 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+            className="flex-1 rounded-lg bg-[#0D7A49] py-1.5 text-xs font-bold text-white transition hover:bg-[#085A35]"
           >
             Accept ✓
           </button>
           <button
+            type="button"
             onClick={onReject}
-            className="flex-1 rounded-lg bg-rose-100 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-200"
+            className="flex-1 rounded-lg border border-[#F5B7B7] bg-[#FDECEC] py-1.5 text-xs font-bold text-[#9E1C1C] transition hover:bg-[#FAD6D6]"
           >
             Reject ✗
           </button>
@@ -133,7 +137,6 @@ export default function SimulatedWhatsApp({
   const [cardRejected, setCardRejected] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  // When a quote is confirmed & sent, add the quote card message
   useEffect(() => {
     if (!sentPayload) return;
     setCardAccepted(false);
@@ -150,7 +153,6 @@ export default function SimulatedWhatsApp({
     ]);
   }, [sentPayload]);
 
-  // Listen for simulated channel replies
   useEffect(() => {
     const channel = getChannel();
     const unsub = channel.onCustomerReply((reply) => {
@@ -214,36 +216,46 @@ export default function SimulatedWhatsApp({
 
   if (!deal) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-slate-500 text-sm">
-        <Smartphone className="mx-auto h-8 w-8 mb-2 text-slate-300" />
-        No active deal. Build a quote then click <strong>Generate Quote</strong>.
-      </div>
+      <section className="glass-panel rounded-2xl p-6 text-center text-[#4B5B70] text-xs">
+        <Smartphone className="mx-auto h-8 w-8 mb-2 text-[#94A3B8]" />
+        <p className="font-semibold text-[#0E1A2B] mb-1">Customer&apos;s phone (simulated)</p>
+        <p>No active deal yet. Build a quote, then click <strong>Generate Quote</strong>.</p>
+      </section>
     );
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <Phone className="h-4 w-4 text-slate-500" />
-          <span className="text-sm font-semibold text-slate-800">
-            Customer&apos;s phone (simulated)
-          </span>
-          <span className="text-[10px] rounded-full bg-amber-100 border border-amber-300 text-amber-800 px-2 py-0.5 font-semibold">
-            Simulated — no real WhatsApp messages sent
-          </span>
+    <section className="rounded-2xl border-2 border-[#0E1A2B]/85 bg-white/85 backdrop-blur-xl shadow-[0_14px_36px_rgba(14,26,43,0.14)] overflow-hidden">
+      {/* Simulated WhatsApp Phone Header */}
+      <div className="bg-[#075E54] px-3.5 py-2.5 text-white">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-white/15">
+              <Phone className="h-3.5 w-3.5 text-white" />
+            </div>
+            <div>
+              <div className="text-xs font-bold leading-tight">
+                Customer&apos;s phone (simulated)
+              </div>
+              <div className="text-[10px] text-emerald-100 leading-tight">
+                {deal.customer.name} · {deal.customer.area}
+              </div>
+            </div>
+          </div>
+          <StatusPill status={deal.status} />
         </div>
-        <StatusPill status={deal.status} />
+        <div className="mt-2 rounded-md bg-black/20 px-2.5 py-1 text-[10px] font-medium text-amber-100">
+          Simulated — no real WhatsApp messages sent
+        </div>
       </div>
 
-      {/* Chat area */}
-      <div className="flex flex-col h-72 overflow-y-auto px-4 py-3 gap-3 bg-[#efeae2]">
+      {/* Chat Thread */}
+      <div className="thin-scroll flex flex-col h-72 overflow-y-auto px-3.5 py-3 gap-2.5 bg-[#EFEAE2]">
         {messages.length === 0 && (
-          <div className="text-center text-xs text-slate-500 mt-8">
+          <div className="mx-auto my-auto rounded-xl bg-white/80 px-3.5 py-2.5 text-center text-xs text-[#4B5B70]">
             {deal.status === 'QUOTED' || deal.status === 'ACCEPTED'
-              ? 'Quote sent. Waiting for customer reply...'
-              : 'Confirm the quote to send it to the customer.'}
+              ? 'Quote sent. Waiting for customer reply…'
+              : 'Tap Confirm & Send to deliver the quote card here.'}
           </div>
         )}
 
@@ -255,10 +267,10 @@ export default function SimulatedWhatsApp({
               className={`flex ${isOwner ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[80%] rounded-xl px-3 py-2 shadow-sm ${
+                className={`max-w-[85%] rounded-xl px-3 py-2 shadow-sm ${
                   isOwner
-                    ? 'bg-[#d9fdd3] text-slate-800 rounded-br-none'
-                    : 'bg-white text-slate-800 rounded-bl-none'
+                    ? 'bg-[#D9FDD3] text-[#0E1A2B] rounded-br-none'
+                    : 'bg-white text-[#0E1A2B] rounded-bl-none'
                 }`}
               >
                 {msg.isCard && msg.cardPayload ? (
@@ -274,7 +286,7 @@ export default function SimulatedWhatsApp({
                 )}
                 <TimeLabel ts={msg.ts} />
                 {isOwner && (
-                  <CheckCheck className="inline h-3 w-3 text-blue-500 ml-1" />
+                  <CheckCheck className="inline h-3 w-3 text-[#2563EB] ml-1" />
                 )}
               </div>
             </div>
@@ -283,10 +295,10 @@ export default function SimulatedWhatsApp({
         <div ref={bottomRef} />
       </div>
 
-      {/* Customer reply input */}
+      {/* Customer Reply Input */}
       {sentPayload && !cardAccepted && !cardRejected && (
-        <div className="border-t border-slate-200 bg-white px-3 py-2">
-          <p className="text-[10px] text-slate-500 mb-1.5">
+        <div className="border-t border-[#E2E8F0] bg-[#F7F9FB] px-3 py-2.5">
+          <p className="text-[11px] font-medium text-[#4B5B70] mb-1.5">
             Simulate customer reply:
           </p>
           <div className="flex gap-2">
@@ -296,12 +308,14 @@ export default function SimulatedWhatsApp({
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendCustomer()}
               placeholder='Type "yes" or any reply…'
-              className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              className="flex-1 rounded-lg border border-[#D4DCE6] bg-white px-3 py-1.5 text-xs focus:border-[#0A5C66] focus:outline-none"
             />
             <button
+              type="button"
+              aria-label="Send simulated customer reply"
               onClick={handleSendCustomer}
               disabled={!inputText.trim()}
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white hover:bg-emerald-700 disabled:opacity-40"
+              className="rounded-lg bg-[#0D7A49] px-3 py-1.5 text-white transition hover:bg-[#085A35] disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
             </button>
@@ -310,8 +324,9 @@ export default function SimulatedWhatsApp({
             {['Yes, confirmed', 'ok sari', 'haan', 'Need a discount'].map((q) => (
               <button
                 key={q}
+                type="button"
                 onClick={() => setInputText(q)}
-                className="rounded-full bg-slate-100 border border-slate-300 px-2.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-200"
+                className="rounded-full border border-[#D4DCE6] bg-white px-2.5 py-0.5 text-[11px] text-[#4B5B70] hover:bg-[#EDF1F7] hover:text-[#0E1A2B]"
               >
                 {q}
               </button>
@@ -319,6 +334,6 @@ export default function SimulatedWhatsApp({
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }
