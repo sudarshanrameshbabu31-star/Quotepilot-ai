@@ -59,11 +59,11 @@ export default function KhataLedger({
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-indigo-600" />
             <h3 className="text-sm font-semibold text-slate-900">
-              Customer Khata &amp; Udhaar (localStorage)
+              Customer Dues (localStorage)
             </h3>
           </div>
           <span className="rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-800">
-            Total Receivables: {formatINR(totalReceivable, 0)}
+            Total Customer Dues: {formatINR(totalReceivable, 0)}
           </span>
         </div>
 
@@ -118,7 +118,7 @@ export default function KhataLedger({
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
           >
             <option value="payment">Payment (-)</option>
-            <option value="debit">Udhaar (+)</option>
+            <option value="debit">Due (+)</option>
           </select>
           <input
             type="number"
@@ -148,7 +148,7 @@ export default function KhataLedger({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Recent Khata Transactions
+            Recent Customer Dues Transactions
           </h4>
           <div className="mt-2 max-h-60 space-y-2 overflow-y-auto">
             {entries
@@ -205,8 +205,8 @@ export default function KhataLedger({
                         {q.quoteNumber} · {q.customerLabel}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {q.linesSnapshot.length} line(s) · 30% adv{' '}
-                        {formatINR(q.advance30, 0)}
+                        {q.linesSnapshot.length} line(s) · 40% adv{' '}
+                        {formatINR(q.advance40, 0)}
                       </div>
                     </div>
                     <div className="font-bold text-slate-900">

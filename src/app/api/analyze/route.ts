@@ -15,10 +15,12 @@ import {
 export const dynamic = 'force-dynamic';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_TIMEOUT_MS = 8000;
+const GEMINI_TIMEOUT_MS = 12000;
 
 interface AnalyzeRequestBody {
   transcript?: string;
+  audioBase64?: string;
+  mimeType?: string;
   context?: AnalyzeContext;
 }
 
@@ -42,10 +44,52 @@ const VALID_COMMANDS = new Set<CommandType>([
 
 const VALID_SKUS = new Set(CATALOG.map((c) => c.sku));
 
-function sanitizeGeminiCommands(
+const GEMINI_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    transcript: { type: 'STRING' },
+    detectedLanguage: {
+      type: 'STRING',
+      enum: ['en', 'ta', 'hi', 'mixed'],
+    },
+    confidence: { type: 'NUMBER' },
+    commands: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          type: {
+            type: 'STRING',
+            enum: Array.from(VALID_COMMANDS),
+          },
+          customerQuery: { type: 'STRING' },
+          sku: { type: 'STRING' },
+          qty: { type: 'NUMBER' },
+          rowIndex: { type: 'NUMBER' },
+          costField: {
+            type: 'STRING',
+            enum: ['material', 'labour', 'travel', 'other'],
+          },
+          amount: { type: 'NUMBER' },
+          percent: { type: 'NUMBER' },
+          rateDirection: {
+            type: 'STRING',
+            enum: ['same', 'up', 'down'],
+          },
+          missingPricePrompt: { type: 'STRING' },
+        },
+        required: ['type'],
+      },
+    },
+  },
+  required: ['transcript', 'detectedLanguage', 'confidence', 'commands'],
+};
+
+function sanitizeGeminiResponse(
   raw: unknown,
-  fallback: ParsedSpeechResult
-): ParsedSpeechResult | null {
+  fallback: ParsedSpeechResult,
+  fallbackTranscript: string
+): { parsed: ParsedSpeechResult; transcript: string } | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.commands)) return null;
@@ -68,11 +112,7 @@ function sanitizeGeminiCommands(
     if (typeof c.qty === 'number' && Number.isFinite(c.qty) && c.qty > 0) {
       cmd.qty = Math.round(c.qty);
     }
-    if (
-      typeof c.rowIndex === 'number' &&
-      Number.isFinite(c.rowIndex) &&
-      c.rowIndex > 0
-    ) {
+    if (typeof c.rowIndex === 'number' && Number.isFinite(c.rowIndex) && c.rowIndex > 0) {
       cmd.rowIndex = Math.round(c.rowIndex);
     }
     if (
@@ -89,14 +129,7 @@ function sanitizeGeminiCommands(
     if (typeof c.percent === 'number' && Number.isFinite(c.percent)) {
       cmd.percent = c.percent;
     }
-    if (typeof c.templateName === 'string' && c.templateName.trim()) {
-      cmd.templateName = c.templateName.trim();
-    }
-    if (
-      c.rateDirection === 'same' ||
-      c.rateDirection === 'up' ||
-      c.rateDirection === 'down'
-    ) {
+    if (c.rateDirection === 'same' || c.rateDirection === 'up' || c.rateDirection === 'down') {
       cmd.rateDirection = c.rateDirection;
     }
     if (typeof c.missingPricePrompt === 'string' && c.missingPricePrompt.trim()) {
@@ -104,6 +137,11 @@ function sanitizeGeminiCommands(
     }
     commands.push(cmd);
   }
+
+  const transcript =
+    typeof obj.transcript === 'string' && obj.transcript.trim()
+      ? obj.transcript.trim()
+      : fallbackTranscript;
 
   if (commands.length === 0 && fallback.commands.length > 0) {
     return null;
@@ -118,31 +156,36 @@ function sanitizeGeminiCommands(
       : fallback.detectedLanguage;
 
   return {
-    commands,
-    detectedLanguage,
-    confidence:
-      typeof obj.confidence === 'number' ? obj.confidence : fallback.confidence,
+    transcript,
+    parsed: {
+      commands,
+      detectedLanguage,
+      confidence: typeof obj.confidence === 'number' ? obj.confidence : fallback.confidence,
+    },
   };
 }
 
-function buildGeminiPrompt(transcript: string, context?: AnalyzeContext): string {
+function buildGeminiPrompt(transcript: string | undefined, isAudio: boolean, context?: AnalyzeContext): string {
   const catalogList = CATALOG.map(
-    (c) => `- ${c.sku} (${c.trade}): ${c.name}, unit=${c.unit}`
+    (c) => `- ${c.sku} (${c.trade}): ${c.name}, unit=${c.unit}, aliases=${c.aliases.slice(0, 5).join('/')}`
   ).join('\n');
   const customerList = SEED_CUSTOMERS.map(
     (c) => `${c.name} · ${c.area} · ${c.project}`
   ).join('; ');
 
   return [
-    'You are BolQuote AI command parser for an Indian multi-trade service & B2B supplier.',
-    'Turn the owner speech into structured commands ONLY. NEVER calculate totals, GST, or invent missing prices.',
-    'Return ONLY valid JSON matching:',
-    '{"commands":[{"type":"create_quote|add_item|remove_item|change_qty|add_template|set_cost|add_expense|set_markup|gst_extra|gst_included|check_margin|set_final_price|rate_update|who_owes|undo","customerQuery":"opt","sku":"opt","qty":0,"rowIndex":1,"costField":"material|labour|travel|other","amount":0,"percent":0,"templateName":"3bhk_wiring_full","rateDirection":"same|up|down","missingPricePrompt":"opt"}],"detectedLanguage":"en|ta|hi|mixed","confidence":0.9}',
-    'Catalog SKUs:',
+    'You are BolQuote AI command parser for "Solar Tech, Avadi, Chennai" (Proprietor: Ramesh).',
+    isAudio
+      ? 'Listen to the attached audio clip. Auto-detect spoken language (en, ta, hi, or mixed) with zero manual language switching. Return a clean `transcript` of what was spoken AND the structured `commands` array.'
+      : 'Turn the owner text into structured commands AND echo the `transcript`.',
+    'STRICT RULES:',
+    '- NEVER calculate totals, GST, or invent prices or outside SKUs.',
+    '- Strictly map fuzzy spoken phrases (e.g. "solar installation 3 kW", "camera and switch board", "90k inverter battery", "plumber") ONLY to one of the 6 SKU IDs below.',
+    '6 MVP Catalog SKUs:',
     catalogList,
-    `Customers: ${customerList}`,
+    `4 Customers: ${customerList}`,
     `Context: ${JSON.stringify(context ?? {})}`,
-    `Transcript: ${JSON.stringify(transcript)}`,
+    ...(transcript ? [`Transcript: ${JSON.stringify(transcript)}`] : []),
   ].join('\n');
 }
 
@@ -154,6 +197,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         parsed: { commands: [], detectedLanguage: 'en', confidence: 0.4 },
+        transcript: '',
         engine: 'fallback',
         reason: 'invalid_json_body',
       },
@@ -162,16 +206,25 @@ export async function POST(req: NextRequest) {
   }
 
   const transcript = typeof body.transcript === 'string' ? body.transcript : '';
+  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+  const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'audio/webm';
+  const hasAudio = audioBase64.length > 0;
+
   const fallbackParsed = parseCommandsWithFallback(transcript, body.context);
   fallbackParsed.detectedLanguage = detectSpokenLanguage(transcript);
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey =
+    process.env.GEMINI_API_KEY?.trim() ||
+    req.headers.get('x-gemini-api-key')?.trim() ||
+    '';
+
   if (!apiKey) {
     return NextResponse.json(
       {
         parsed: fallbackParsed,
+        transcript,
         engine: 'fallback',
-        reason: 'missing_api_key',
+        reason: hasAudio ? 'missing_api_key_audio' : 'missing_api_key',
       },
       { status: 200 }
     );
@@ -185,6 +238,18 @@ export async function POST(req: NextRequest) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
 
+  const parts: Array<Record<string, unknown>> = [
+    { text: buildGeminiPrompt(transcript || undefined, hasAudio, body.context) },
+  ];
+  if (hasAudio) {
+    parts.push({
+      inlineData: {
+        mimeType,
+        data: audioBase64,
+      },
+    });
+  }
+
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -194,14 +259,10 @@ export async function POST(req: NextRequest) {
       },
       signal: controller.signal,
       body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: buildGeminiPrompt(transcript, body.context) }],
-          },
-        ],
+        contents: [{ role: 'user', parts }],
         generationConfig: {
           responseMimeType: 'application/json',
+          responseSchema: GEMINI_RESPONSE_SCHEMA,
         },
       }),
     });
@@ -212,6 +273,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           parsed: fallbackParsed,
+          transcript,
           engine: 'fallback',
           reason: `gemini_http_${response.status}`,
         },
@@ -230,6 +292,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           parsed: fallbackParsed,
+          transcript,
           engine: 'fallback',
           reason: 'gemini_empty_response',
         },
@@ -243,11 +306,16 @@ export async function POST(req: NextRequest) {
       .replace(/```$/i, '')
       .trim();
 
-    const sanitized = sanitizeGeminiCommands(JSON.parse(cleaned), fallbackParsed);
+    const sanitized = sanitizeGeminiResponse(
+      JSON.parse(cleaned),
+      fallbackParsed,
+      transcript
+    );
     if (!sanitized) {
       return NextResponse.json(
         {
           parsed: fallbackParsed,
+          transcript,
           engine: 'fallback',
           reason: 'gemini_invalid_schema',
         },
@@ -255,8 +323,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // If audio returned a transcript and Gemini missed some rules, also merge fallback if commands empty
+    if (sanitized.parsed.commands.length === 0 && sanitized.transcript) {
+      const reParsed = parseCommandsWithFallback(sanitized.transcript, body.context);
+      if (reParsed.commands.length > 0) {
+        return NextResponse.json(
+          {
+            parsed: reParsed,
+            transcript: sanitized.transcript,
+            engine: 'gemini',
+          },
+          { status: 200 }
+        );
+      }
+    }
+
     return NextResponse.json(
-      { parsed: sanitized, engine: 'gemini' },
+      {
+        parsed: sanitized.parsed,
+        transcript: sanitized.transcript,
+        engine: 'gemini',
+      },
       { status: 200 }
     );
   } catch (err) {
@@ -265,8 +352,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         parsed: fallbackParsed,
+        transcript,
         engine: 'fallback',
-        reason: isTimeout ? 'timeout_8s' : 'gemini_request_failed',
+        reason: isTimeout ? 'timeout' : 'gemini_request_failed',
       },
       { status: 200 }
     );

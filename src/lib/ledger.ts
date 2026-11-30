@@ -27,7 +27,7 @@ export interface SavedQuote {
   customerId: string;
   customerLabel: string;
   grandTotal: number;
-  advance30: number;
+  advance40: number;
   linesSnapshot: {
     sku: string;
     name: string;
@@ -188,16 +188,27 @@ export function getEffectiveCatalogItem(
   };
 }
 
-export function isRateStale(ratesUpdatedAt: string, days = 7): boolean {
+export function isRateStale(
+  ratesUpdatedAt: string,
+  days = 7,
+  asOfDate?: string | Date
+): boolean {
   const updatedMs = Date.parse(ratesUpdatedAt);
   if (Number.isNaN(updatedMs)) return false;
-  const diffDays = (Date.now() - updatedMs) / (1000 * 60 * 60 * 24);
+  const refMs =
+    asOfDate instanceof Date
+      ? asOfDate.getTime()
+      : typeof asOfDate === 'string'
+      ? Date.parse(asOfDate)
+      : Date.now();
+  const diffDays = (refMs - updatedMs) / (1000 * 60 * 60 * 24);
   return diffDays > days;
 }
 
 export function getStaleItemsInQuote(
   lines: QuoteLineInput[],
-  overrides: Record<string, RateOverride>
+  overrides: Record<string, RateOverride>,
+  asOfDate?: string | Date
 ): (CatalogItem & { rateHistory: RateHistoryEntry[] })[] {
   const seen = new Set<string>();
   const stale: (CatalogItem & { rateHistory: RateHistoryEntry[] })[] = [];
@@ -205,7 +216,7 @@ export function getStaleItemsInQuote(
     if (seen.has(line.sku)) continue;
     seen.add(line.sku);
     const item = getEffectiveCatalogItem(line.sku, overrides);
-    if (item && isRateStale(item.ratesUpdatedAt, 7)) {
+    if (item && isRateStale(item.ratesUpdatedAt, 7, asOfDate)) {
       stale.push(item);
     }
   }

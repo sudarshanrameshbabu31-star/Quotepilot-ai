@@ -3,6 +3,7 @@ export interface CustomerProfile {
   name: string;
   area: string;
   project: string;
+  aliases?: string[];
   phone?: string;
   gstin?: string; // Demo GSTIN
   state: string; // e.g. 'Tamil Nadu' or 'Karnataka'
@@ -18,49 +19,43 @@ export const SEED_CUSTOMERS: CustomerProfile[] = [
     id: 'cust-surya-avadi',
     name: 'Surya',
     area: 'Avadi',
-    project: '3BHK Wiring',
+    project: '3kW Solar Home',
+    aliases: ['surya avadi', 'surya', 'avadi', 'சூர்யா', 'सूर्या'],
     phone: '919840111222',
     state: 'Tamil Nadu',
-    udhaar: 4500,
+    udhaar: 15000,
   },
   {
-    id: 'cust-surya-ambattur',
-    name: 'Surya',
+    id: 'cust-karthik-ambattur',
+    name: 'Karthik',
     area: 'Ambattur',
-    project: 'Plumbing AMC',
+    project: 'CCTV & Electrical',
+    aliases: ['karthik ambattur', 'karthik', 'ambattur', 'கார்த்திக் அம்பத்தூர்', 'கார்த்திக்', 'कार्तिक'],
     phone: '919840222333',
     state: 'Tamil Nadu',
-    udhaar: 1800,
+    udhaar: 8500,
   },
   {
-    id: 'cust-surya-tambaram',
-    name: 'Surya',
-    area: 'Tambaram',
-    project: '5kW Solar',
-    phone: '919840333444',
-    gstin: '33DEMOS5678A1Z5',
+    id: 'cust-lakshmi-annanagar',
+    name: 'Lakshmi Homes',
+    area: 'Anna Nagar',
+    project: 'Plumbing',
+    aliases: ['lakshmi homes', 'lakshmi', 'anna nagar', 'லட்சுமி', 'लक्ष्मी'],
+    phone: '919841444555',
+    gstin: '33DEMOL9012B1Z3',
     state: 'Tamil Nadu',
     udhaar: 0,
   },
   {
-    id: 'cust-lakshmi',
-    name: 'Lakshmi Residences',
-    area: 'Anna Nagar',
-    project: 'Plumbing Rework',
-    phone: '919841444555',
-    gstin: '33DEMOL9012B1Z3',
-    state: 'Tamil Nadu',
-    udhaar: 6200,
-  },
-  {
-    id: 'cust-kaveri',
-    name: 'Kaveri Auto Parts Pvt Ltd',
-    area: 'Hosur/Bengaluru',
-    project: 'Factory Battery Supply',
+    id: 'cust-kaveri-peenya',
+    name: 'Kaveri Factory',
+    area: 'Peenya, Bengaluru',
+    project: 'B2B Inverter & Battery',
+    aliases: ['kaveri factory', 'kaveri', 'peenya', 'bengaluru', 'காவேரி', 'कावेरी फैक्ट्री', 'कावेरी'],
     phone: '919845555666',
-    gstin: '29DEMOK3456C1Z1', // State code 29 -> Karnataka -> IGST
+    gstin: '29DEMOK3456C1Z1', // State code 29 -> Karnataka -> IGST 18%
     state: 'Karnataka',
-    udhaar: 18500,
+    udhaar: 0,
   },
 ];
 
@@ -69,18 +64,15 @@ export function matchCustomers(query?: string): CustomerProfile[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
 
-  // Exact area/project disambiguation first
-  const exactArea = SEED_CUSTOMERS.filter(
-    (c) =>
-      c.area.toLowerCase().includes(q) ||
-      `${c.name} ${c.area}`.toLowerCase() === q ||
-      `${c.name} ${c.area}`.toLowerCase().includes(q)
+  const byAlias = SEED_CUSTOMERS.filter((c) =>
+    (c.aliases ?? []).some((a) => q.includes(a.toLowerCase()) || a.toLowerCase().includes(q))
   );
-  if (exactArea.length > 0) return exactArea;
+  if (byAlias.length > 0) return byAlias;
 
   return SEED_CUSTOMERS.filter(
     (c) =>
       c.name.toLowerCase().includes(q) ||
+      c.area.toLowerCase().includes(q) ||
       c.project.toLowerCase().includes(q)
   );
 }

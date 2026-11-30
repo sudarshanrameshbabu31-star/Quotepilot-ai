@@ -181,8 +181,8 @@ export default function DealLifecyclePanel({
                 <p className="text-xl font-bold text-slate-900">{formatINR(evaluation.grandTotal, 0)}</p>
               </div>
               <div>
-                <p className="text-slate-500">30% Advance</p>
-                <p className="text-xl font-bold text-emerald-700">{formatINR(evaluation.advance30, 0)}</p>
+                <p className="text-slate-500">40% Advance</p>
+                <p className="text-xl font-bold text-emerald-700">{formatINR(evaluation.advance40, 0)}</p>
               </div>
             </div>
             <div className="text-[10px] text-indigo-700">
@@ -225,7 +225,7 @@ export default function DealLifecyclePanel({
             </p>
             <p className="text-[11px] text-slate-500">
               Total: <strong>{formatINR(deal?.grandTotal ?? 0, 0)}</strong> &nbsp;|&nbsp;
-              Advance: <strong>{formatINR(deal?.advance30 ?? 0, 0)}</strong>
+              40% Advance: <strong>{formatINR(deal?.advance40 ?? 0, 0)}</strong>
             </p>
             <button
               onClick={onOpenWhatsApp}
@@ -364,7 +364,7 @@ export default function DealLifecyclePanel({
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {[deal.advance30, Math.round(balanceDue / 2), balanceDue].filter(a => a > 0).map((amt) => (
+                  {[deal.advance40, Math.round(balanceDue / 2), balanceDue].filter(a => a > 0).map((amt) => (
                     <button
                       key={amt}
                       onClick={() => setPaymentInput(String(amt))}

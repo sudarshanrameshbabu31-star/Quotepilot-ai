@@ -11,7 +11,7 @@ import {
   RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
-import { CATALOG, DEMO_COMPANY, TRADE_LABELS } from '@/data/catalog';
+import { CATALOG, CATALOG_NOTICE, DEMO_COMPANY, TRADE_LABELS } from '@/data/catalog';
 import {
   CustomerProfile,
   formatCustomerLabel,
@@ -67,7 +67,7 @@ export default function QuoteWorkspace({
 
   useEffect(() => {
     let active = true;
-    if (evaluation.lines.length === 0 || evaluation.advance30 <= 0) {
+    if (evaluation.lines.length === 0 || evaluation.advance40 <= 0) {
       setQrDataUrl('');
       onQrDataUrl?.('');
       return;
@@ -88,7 +88,7 @@ export default function QuoteWorkspace({
     return () => {
       active = false;
     };
-  }, [evaluation.upiUri, evaluation.lines.length, evaluation.advance30, onQrDataUrl]);
+  }, [evaluation.upiUri, evaluation.lines.length, evaluation.advance40, onQrDataUrl]);
 
   const handleAddCatalogItem = () => {
     const item = CATALOG.find((c) => c.sku === selectedSku);
@@ -137,7 +137,7 @@ export default function QuoteWorkspace({
   const buildWhatsAppLink = () => {
     const summaryLines = evaluation.lines.map(
       (l) =>
-        `• ${l.name} x ${l.qty} ${l.unit} = Rs.${l.lineTotal.toLocaleString('en-IN')}`
+        `• ${l.name} (${l.displayDashQty ? '-' : `${l.qty} ${l.unit}`}) = Rs.${l.lineTotal.toLocaleString('en-IN')}`
     );
     const taxText = evaluation.isIntraState
       ? `CGST: Rs.${evaluation.cgst.toFixed(2)} | SGST: Rs.${evaluation.sgst.toFixed(2)}`
@@ -145,7 +145,7 @@ export default function QuoteWorkspace({
 
     const msg = [
       `Namaste ${customer.name},`,
-      `Quotation ${quoteNumber} from ${DEMO_COMPANY.name} [Demo]:`,
+      `Quotation ${quoteNumber} from ${DEMO_COMPANY.name} (Prop: ${DEMO_COMPANY.proprietor}) [Demo]:`,
       ...summaryLines,
       `Taxable: Rs.${evaluation.taxableTotal.toFixed(2)}`,
       taxText,
@@ -153,7 +153,9 @@ export default function QuoteWorkspace({
         ? [`Round-off: Rs.${evaluation.roundOff.toFixed(2)}`]
         : []),
       `Grand Total: Rs.${evaluation.grandTotal.toFixed(2)}`,
-      `30% Advance (UPI ${DEMO_COMPANY.upiVpa}): Rs.${evaluation.advance30}`,
+      `40% Advance (UPI ${DEMO_COMPANY.upiVpa}): Rs.${evaluation.advance40}`,
+      `Work Schedule: ${DEMO_COMPANY.workSchedule}`,
+      `Payment Terms: ${DEMO_COMPANY.paymentTerms}`,
       `Note: Commercial quote only, not a tax invoice.`,
     ].join('\n');
 
@@ -202,7 +204,7 @@ export default function QuoteWorkspace({
             )}
           </div>
           <div className="rounded-lg bg-slate-50 p-2.5">
-            <div className="text-[11px] text-slate-500">Pending Udhaar</div>
+            <div className="text-[11px] text-slate-500">Customer Dues</div>
             <div
               className={`text-base font-bold ${
                 pendingUdhaar > 0 ? 'text-rose-700' : 'text-emerald-700'
@@ -229,7 +231,7 @@ export default function QuoteWorkspace({
               Job Costing &amp; Quotation Table ({quoteNumber})
             </h3>
             <p className="text-[11px] text-slate-500">
-              Demo values. Verify with your CA. Every cell is editable by tap or voice.
+              {CATALOG_NOTICE} · Every cell is editable by tap or voice.
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -323,14 +325,20 @@ export default function QuoteWorkspace({
                       )}
                     </td>
                     <td className="py-2 px-1.5 text-right">
-                      <input
-                        type="number"
-                        min={1}
-                        aria-label={`Row ${line.rowNumber} qty`}
-                        value={line.qty}
-                        onChange={(e) => updateLineField(line.id, 'qty', e.target.value)}
-                        className="w-14 rounded border border-slate-300 px-1 py-1 text-right text-xs"
-                      />
+                      {line.displayDashQty ? (
+                        <span className="inline-block w-14 py-1 text-right font-semibold text-slate-500">
+                          -
+                        </span>
+                      ) : (
+                        <input
+                          type="number"
+                          min={1}
+                          aria-label={`Row ${line.rowNumber} qty`}
+                          value={line.qty}
+                          onChange={(e) => updateLineField(line.id, 'qty', e.target.value)}
+                          className="w-14 rounded border border-slate-300 px-1 py-1 text-right text-xs"
+                        />
+                      )}
                     </td>
                     <td className="py-2 px-1.5 text-slate-600">{line.unit}</td>
                     <td className="py-2 px-1.5 text-right">
@@ -468,7 +476,7 @@ export default function QuoteWorkspace({
                 {qrDataUrl ? (
                   <img
                     src={qrDataUrl}
-                    alt="Demo 30% Advance UPI QR"
+                    alt="Demo 40% Advance UPI QR"
                     className="h-24 w-24 rounded border border-slate-200 bg-white p-1"
                   />
                 ) : (
@@ -478,7 +486,7 @@ export default function QuoteWorkspace({
                 )}
                 <div className="space-y-1 text-xs">
                   <div className="font-bold text-emerald-800">
-                    30% Advance: {formatINR(evaluation.advance30, 0)}
+                    40% Advance: {formatINR(evaluation.advance40, 0)}
                   </div>
                   <div className="text-[11px] text-slate-700">
                     Demo VPA:{' '}
@@ -487,7 +495,10 @@ export default function QuoteWorkspace({
                     </code>
                   </div>
                   <p className="text-[10px] text-slate-500">
-                    Demo UPI QR only — not a live merchant account.
+                    <strong>Schedule:</strong> {DEMO_COMPANY.workSchedule}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    <strong>Terms:</strong> {DEMO_COMPANY.paymentTerms}
                   </p>
                 </div>
               </div>

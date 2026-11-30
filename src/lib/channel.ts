@@ -18,7 +18,7 @@ export interface OutboundQuotePayload {
   customerName: string;
   scope: string;          // human-readable line summary
   grandTotal: number;
-  advance30: number;
+  advance40: number;
   pdfDataUrl?: string;    // base64 PDF for display
   upiUri: string;
   waLink: string;         // wa.me deep-link with pre-filled text
@@ -72,15 +72,17 @@ export function buildQuoteSummaryText(deal: Deal): string {
     .join('\n');
   const more = deal.evaluatedLines.length > 4 ? `\n• + ${deal.evaluatedLines.length - 4} more items` : '';
   return [
-    `*${DEMO_COMPANY.name}*`,
+    `*${DEMO_COMPANY.name}* (Prop: ${DEMO_COMPANY.proprietor})`,
     `Quotation ${deal.quoteNumber}`,
     `Customer: ${deal.customer.name} · ${deal.customer.area}`,
     ``,
     lines + more,
     ``,
     `Total (incl. GST): *${formatINR(deal.grandTotal, 0)}*`,
-    `30% Advance: ${formatINR(deal.advance30, 0)}`,
+    `40% Advance: ${formatINR(deal.advance40, 0)}`,
     `Demo UPI: ${DEMO_COMPANY.upiVpa}`,
+    `Work Schedule: ${DEMO_COMPANY.workSchedule}`,
+    `Payment Terms: ${DEMO_COMPANY.paymentTerms}`,
     ``,
     `_Demo data — not a tax invoice. Verify with your CA._`,
     `_Please reply YES to accept or ask any questions._`,
@@ -93,7 +95,7 @@ export function buildOutboundPayload(deal: Deal): OutboundQuotePayload {
   const waLink = buildWaLink(deal.customer.phone, summaryText);
 
   const scopeItems = deal.evaluatedLines.map(
-    (l) => `${l.name} ×${l.qty}`
+    (l) => `${l.name}${l.displayDashQty ? '' : ` ×${l.qty}`}`
   );
   const scope = scopeItems.slice(0, 3).join(', ') +
     (scopeItems.length > 3 ? ` + ${scopeItems.length - 3} more` : '');
@@ -103,7 +105,7 @@ export function buildOutboundPayload(deal: Deal): OutboundQuotePayload {
     customerName: deal.customer.name,
     scope,
     grandTotal: deal.grandTotal,
-    advance30: deal.advance30,
+    advance40: deal.advance40,
     pdfDataUrl: deal.pdfDataUrl,
     upiUri: deal.upiUri,
     waLink,

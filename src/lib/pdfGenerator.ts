@@ -30,10 +30,19 @@ function buildPdfDoc(params: {
   const pageWidth = doc.internal.pageSize.getWidth();
   let y = 44;
 
+  // Minimalist vector Bill-Book logo mark
+  doc.setFillColor(79, 70, 229);
+  doc.roundedRect(40, y - 16, 20, 22, 3, 3, 'F');
+  doc.setDrawColor(255, 255, 255);
+  doc.setLineWidth(1.2);
+  doc.line(45, y - 11, 55, y - 11);
+  doc.line(45, y - 6, 55, y - 6);
+  doc.line(45, y - 1, 52, y - 1);
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(15);
   doc.setTextColor(15, 23, 42);
-  doc.text(title, 40, y);
+  doc.text(title, 68, y);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -61,7 +70,7 @@ function buildPdfDoc(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(51, 65, 85);
-  doc.text(DEMO_COMPANY.address, 40, y);
+  doc.text(`Proprietor: ${DEMO_COMPANY.proprietor} | ${DEMO_COMPANY.address}`, 40, y);
   doc.text(formatCustomerLabel(customer), pageWidth / 2 + 15, y);
 
   y += 13;
@@ -78,13 +87,16 @@ function buildPdfDoc(params: {
 
   y += 13;
   doc.text(
-    `Demo Phone: ${DEMO_COMPANY.phone} | Demo UPI: ${DEMO_COMPANY.upiVpa}`,
+    `Phone: ${DEMO_COMPANY.phone} | Email: ${DEMO_COMPANY.email}`,
     40,
     y
   );
   if (customer.gstin) {
     doc.text(`Customer GSTIN (Demo): ${customer.gstin}`, pageWidth / 2 + 15, y);
   }
+
+  y += 13;
+  doc.text(`Demo UPI VPA: ${DEMO_COMPANY.upiVpa}`, 40, y);
 
   y += 22;
 
@@ -117,7 +129,12 @@ function buildPdfDoc(params: {
     doc.setTextColor(51, 65, 85);
     doc.text(wrapped, 46, y);
     doc.text(line.hsn, 250, y);
-    doc.text(`${line.qty} ${line.unit}`, 302, y, { align: 'right' });
+    doc.text(
+      line.displayDashQty ? '-' : `${line.qty} ${line.unit}`,
+      302,
+      y,
+      { align: 'right' }
+    );
     doc.text(line.effectiveUnitPrice.toFixed(2), 366, y, { align: 'right' });
     doc.text(line.lineTaxable.toFixed(2), 434, y, { align: 'right' });
     doc.text(`${line.gstPct}%`, 480, y, { align: 'right' });
@@ -251,11 +268,19 @@ function buildPdfDoc(params: {
     doc.rect(totalsX - 8, y - 12, pageWidth - 40 - (totalsX - 8), 22, 'F');
     doc.setTextColor(6, 95, 70);
     doc.setFontSize(10);
-    doc.text('30% Advance via UPI:', totalsX, y + 2);
-    doc.text(`Rs. ${evaluation.advance30.toLocaleString('en-IN')}.00`, valX, y + 2, {
+    doc.text('40% Advance via UPI:', totalsX, y + 2);
+    doc.text(`Rs. ${evaluation.advance40.toLocaleString('en-IN')}.00`, valX, y + 2, {
       align: 'right',
     });
+    y += 24;
   }
+
+  // Work Schedule & Payment Terms
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`Work Schedule: ${DEMO_COMPANY.workSchedule}`, 40, Math.max(y + 18, 690));
+  doc.text(`Payment Terms: ${DEMO_COMPANY.paymentTerms}`, 40, Math.max(y + 30, 702));
 
   if (qrDataUrl) {
     try {
@@ -263,7 +288,7 @@ function buildPdfDoc(params: {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(71, 85, 105);
-      doc.text('Scan for 30% UPI Advance (Demo)', 40, y + 40);
+      doc.text('Scan for 40% UPI Advance (Demo)', 40, y + 40);
       doc.text(`Demo VPA: ${DEMO_COMPANY.upiVpa}`, 40, y + 50);
     } catch {
       // Skip QR if invalid

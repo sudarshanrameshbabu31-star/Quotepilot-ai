@@ -77,8 +77,8 @@ function QuoteCard({
         <span className="text-sm font-bold text-slate-900">{formatINR(payload.grandTotal, 0)}</span>
       </div>
       <div className="flex items-center justify-between mb-3">
-        <span className="text-xs text-slate-500">30% Advance</span>
-        <span className="text-xs font-semibold text-emerald-700">{formatINR(payload.advance30, 0)}</span>
+        <span className="text-xs text-slate-500">40% Advance</span>
+        <span className="text-xs font-semibold text-emerald-700">{formatINR(payload.advance40, 0)}</span>
       </div>
 
       {/* UPI QR placeholder */}

@@ -16,6 +16,7 @@ import { formatINR, QuoteEvaluation } from '@/lib/marginEngine';
 interface MarginCoachBannerProps {
   evaluation: QuoteEvaluation;
   staleItems: (CatalogItem & { rateHistory: RateHistoryEntry[] })[];
+  appliedInterpretation?: string | null;
   onRateDecision: (
     sku: string,
     direction: 'same' | 'up' | 'down',
@@ -27,10 +28,13 @@ interface MarginCoachBannerProps {
 export default function MarginCoachBanner({
   evaluation,
   staleItems,
+  appliedInterpretation,
   onRateDecision,
   onUpdateAllStaleRates,
 }: MarginCoachBannerProps) {
   const [customRateInput, setCustomRateInput] = useState<Record<string, string>>({});
+  const [rateCheckExpanded, setRateCheckExpanded] = useState(false);
+  const [rateCheckDismissed, setRateCheckDismissed] = useState(false);
 
   const lightStyles = {
     GREEN: {
@@ -122,6 +126,12 @@ export default function MarginCoachBanner({
           </div>
         )}
 
+        {appliedInterpretation && (
+          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-800">
+            {appliedInterpretation}
+          </div>
+        )}
+
         {evaluation.marginCheckAdvisory && (
           <div className="mt-2.5 rounded-lg border border-slate-300 bg-white/90 px-3 py-2 text-xs text-slate-800">
             <span className="font-bold uppercase text-indigo-700">
@@ -132,23 +142,44 @@ export default function MarginCoachBanner({
         )}
       </div>
 
-      {/* Non-Blocking Inline Rate Check Banner */}
-      {staleItems.length > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-200">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
-              <Clock className="h-4 w-4 text-amber-700" />
-              Rate Check (Non-blocking · Older than 7 days)
+      {/* Compact Single-Line Dismissible Rate Check Pill (expandable) */}
+      {staleItems.length > 0 && !rateCheckDismissed && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-950">
+              <Clock className="h-3.5 w-3.5 text-amber-700" />
+              <span>
+                {staleItems.length} item{staleItems.length > 1 ? 's' : ''} rate &gt;7d old (
+                {staleItems.map((i) => i.sku).join(', ')})
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={onUpdateAllStaleRates}
-              className="rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
-            >
-              Update all rates (mark same)
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onUpdateAllStaleRates}
+                className="rounded-md bg-amber-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-800"
+              >
+                Mark Same
+              </button>
+              <button
+                type="button"
+                onClick={() => setRateCheckExpanded((v) => !v)}
+                className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                {rateCheckExpanded ? 'Hide' : 'Review'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRateCheckDismissed(true)}
+                aria-label="Dismiss rate check"
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100"
+              >
+                ✕
+              </button>
+            </div>
           </div>
-          <div className="mt-2 space-y-2">
+          {rateCheckExpanded && (
+            <div className="mt-2 space-y-2 border-t border-amber-200 pt-2">
             {staleItems.map((item) => {
               const lastHist = item.rateHistory[item.rateHistory.length - 1];
               return (
@@ -226,7 +257,8 @@ export default function MarginCoachBanner({
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

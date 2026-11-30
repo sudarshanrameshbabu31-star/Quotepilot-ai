@@ -83,6 +83,7 @@ export interface EvaluatedLine {
   lineTaxable: number;
   gstPct: number;
   hsn: string;
+  displayDashQty?: boolean;
   solarTurnkey: boolean;
   solarSplit?: SolarTurnkeySplit;
   lineGst: number;
@@ -117,7 +118,7 @@ export interface QuoteEvaluation {
   finalTotal: number | null;
   roundOff: number;
   grandTotal: number;
-  advance30: number;
+  advance40: number;
   counterOfferPreGst: number;
   counterOfferWithGst: number;
   marginCheckAdvisory?: {
@@ -268,7 +269,7 @@ export function evaluateQuote(params: {
       finalTotal: params.finalTotal ?? null,
       roundOff: 0,
       grandTotal: 0,
-      advance30: 0,
+      advance40: 0,
       counterOfferPreGst: 0,
       counterOfferWithGst: 0,
       upiUri: buildUpiUri(0, `Quote Advance - ${params.customer.name}`),
@@ -362,6 +363,7 @@ export function evaluateQuote(params: {
         lineTaxable,
         gstPct: item.gstPct,
         hsn: item.hsn,
+        displayDashQty: Boolean(item.displayDashQty),
         solarTurnkey: Boolean(item.solarTurnkey),
         solarSplit,
         lineGst,
@@ -402,11 +404,20 @@ export function evaluateQuote(params: {
   const counterOfferWithGst = round2(counterOfferPreGst * effectiveTaxFactor);
 
   // Optional non-mutating check_margin advisory
+  // For all-in offers across mixed GST rates (5%, 8.9% turnkey, 18%),
+  // scale each line's taxable value by uniform k = targetAllIn / rawGrandTotal
+  // and recompute each line's GST from its own rate.
   let marginCheckAdvisory: QuoteEvaluation['marginCheckAdvisory'];
   if (params.advisoryOffer && params.advisoryOffer.amount > 0) {
-    const netTaxable = params.advisoryOffer.includesGst
-      ? round2(params.advisoryOffer.amount / effectiveTaxFactor)
-      : round2(params.advisoryOffer.amount);
+    let netTaxable = round2(params.advisoryOffer.amount);
+    if (params.advisoryOffer.includesGst && rawGrandTotal > 0) {
+      const k = params.advisoryOffer.amount / rawGrandTotal;
+      netTaxable = round2(
+        firstPass.reduce((sum, p) => sum + round2(p.rawTaxable * k), 0)
+      );
+    } else if (params.advisoryOffer.includesGst) {
+      netTaxable = round2(params.advisoryOffer.amount / effectiveTaxFactor);
+    }
     const advProfit = round2(netTaxable - totalCost);
     const advMarkup = totalCost > 0 ? advProfit / totalCost : 0;
     const advLight = classifyMarkupLight(netTaxable, totalCost, minMarginPct);
@@ -451,7 +462,7 @@ export function evaluateQuote(params: {
     };
   }
 
-  const advance30 = Math.round(grandTotal * 0.3);
+  const advance40 = Math.round(grandTotal * 0.4);
 
   return {
     lines: evaluatedLines,
@@ -478,13 +489,13 @@ export function evaluateQuote(params: {
     finalTotal: params.finalTotal ?? null,
     roundOff,
     grandTotal,
-    advance30,
+    advance40,
     counterOfferPreGst,
     counterOfferWithGst,
     marginCheckAdvisory,
     upiUri: buildUpiUri(
-      advance30,
-      `30pct advance - ${params.customer.name} (${params.customer.area})`
+      advance40,
+      `40pct advance - ${params.customer.name} (${params.customer.area})`
     ),
   };
 }

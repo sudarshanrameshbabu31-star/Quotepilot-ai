@@ -60,7 +60,7 @@ export interface Deal {
   extraExpenses: number;
   finalTotal: number | null;
   grandTotal: number;         // locked when status ≥ QUOTED
-  advance30: number;
+  advance40: number;
   taxableTotal: number;
   cgst: number;
   sgst: number;
@@ -93,7 +93,7 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
     extraExpenses: 0,
     finalTotal: null,
     grandTotal: 0,
-    advance30: 0,
+    advance40: 0,
     taxableTotal: 0,
     cgst: 0,
     sgst: 0,

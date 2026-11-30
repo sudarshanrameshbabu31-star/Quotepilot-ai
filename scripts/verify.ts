@@ -1,279 +1,181 @@
 /**
  * scripts/verify.ts
  *
- * Deterministic engine verification for BolQuote AI Step 2.
+ * Deterministic engine verification for BolQuote AI (6 MVP SKUs, EN/TA/HI, 40%/60% terms).
  * Imports parser + margin engine directly — no server, no browser, no API key.
  *
  * Run with:  npx tsx scripts/verify.ts
- *
- * Every number printed here is computed by the engine — none are invented.
  */
 
-// ─── Path alias shim (tsx resolves @/ as src/) ───────────────────────────────
-// tsx with tsconfig paths handles @/ automatically.
-
-import { CATALOG } from '../src/data/catalog';
-import { SEED_CUSTOMERS } from '../src/data/customers';
+import { CATALOG, DEMO_COMPANY } from '../src/data/catalog';
+import { matchCustomers, SEED_CUSTOMERS } from '../src/data/customers';
 import { parseCommandsWithFallback } from '../src/lib/fallbackParser';
+import { getStaleItemsInQuote } from '../src/lib/ledger';
 import {
   evaluateQuote,
   formatINR,
   QuoteLineInput,
   round2,
 } from '../src/lib/marginEngine';
-import {
-  computeBalanceDue,
-  makeDeal,
-} from '../src/lib/deal';
+import { computeBalanceDue, makeDeal } from '../src/lib/deal';
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+const AS_OF_DATE = '2026-11-30';
 
 function hr(label: string) {
-  console.log('\n' + '─'.repeat(60));
+  console.log('\n' + '─'.repeat(64));
   console.log(`  ${label}`);
-  console.log('─'.repeat(60));
+  console.log('─'.repeat(64));
 }
 
 function kv(label: string, value: string | number) {
-  const v = typeof value === 'number' ? (Number.isInteger(value) ? String(value) : value.toFixed(2)) : value;
-  console.log(`  ${label.padEnd(32)} ${v}`);
+  const v =
+    typeof value === 'number'
+      ? Number.isInteger(value)
+        ? String(value)
+        : value.toFixed(2)
+      : value;
+  console.log(`  ${label.padEnd(34)} ${v}`);
 }
 
 function findItem(sku: string) {
   return CATALOG.find((c) => c.sku === sku)!;
 }
 
-function findCustomer(id: string) {
-  return SEED_CUSTOMERS.find((c) => c.id === id)!;
+function buildLinesFromParsed(
+  commands: ReturnType<typeof parseCommandsWithFallback>['commands']
+): QuoteLineInput[] {
+  const lines: QuoteLineInput[] = [];
+  for (const cmd of commands) {
+    if (cmd.type === 'add_item' && cmd.sku) {
+      const item = findItem(cmd.sku);
+      if (!item) continue;
+      lines.push({
+        id: `v-${item.sku}-${lines.length}`,
+        sku: item.sku,
+        name: item.name,
+        qty: item.displayDashQty ? 1 : (cmd.qty ?? 1),
+        unit: item.unit,
+        materialCost: item.materialCost,
+        labourCost: item.labourCost,
+        otherCost: 0,
+        sellPrice: item.sellPrice,
+      });
+    }
+  }
+  return lines;
 }
 
-// ─── SCENARIO 1: Electrical 3BHK ─────────────────────────────────────────────
-hr('SCENARIO 1 — Electrical 3BHK Wiring (Surya · Avadi)');
+console.log(`\n  Company: ${DEMO_COMPANY.name} (Prop: ${DEMO_COMPANY.proprietor})`);
+console.log(`  VPA: ${DEMO_COMPANY.upiVpa} | Catalog SKUs: ${CATALOG.length} | Customers: ${SEED_CUSTOMERS.length}`);
+
+// ─── SCENARIO 1: English · Solar 3kW + Installation/Commissioning ────────────
+hr('SCENARIO 1 — English · 3kW Solar Turnkey + Installation (Surya · Avadi)');
 
 const speech1 =
-  'Quote for Surya Avadi: 3BHK wiring full, 2.5 mm for lights, 4 mm for AC, labour 180 per point, add 15% margin, GST extra';
-
+  'Quote for Surya Avadi: 1 3kW solar rooftop system and installation commissioning, check margin at 205000 all in';
 const parsed1 = parseCommandsWithFallback(speech1);
-console.log(`\n  Input: "${speech1}"`);
-console.log(`  Detected language: ${parsed1.detectedLanguage}`);
-console.log(`  Commands parsed: ${parsed1.commands.length}`);
-parsed1.commands.forEach((c, i) =>
-  console.log(`    [${i + 1}] ${c.type}${c.sku ? ' ' + c.sku : ''}${c.qty ? ' qty=' + c.qty : ''}${c.percent !== undefined ? ' pct=' + c.percent : ''}${c.costField ? ' field=' + c.costField + ' amt=' + c.amount : ''}`)
-);
-
-// Build 3BHK template lines
-const THREE_BHK: { sku: string; qty: number }[] = [
-  { sku: 'EL-WIRE-25', qty: 18 },
-  { sku: 'EL-WIRE-40', qty: 4 },
-  { sku: 'EL-DB-BOX', qty: 1 },
-  { sku: 'EL-MCB-1P', qty: 8 },
-  { sku: 'EL-SW-MOD', qty: 22 },
-];
-
-const MARKUP_15 = 0.15;
-
-const lines1: QuoteLineInput[] = THREE_BHK.map((t) => {
-  const item = findItem(t.sku);
-  const labourCost = item.unit === 'point' ? 180 : item.labourCost; // override labour to 180/point
-  const unitCost = item.materialCost + labourCost;
-  return {
-    id: `s1-${item.sku}`,
-    sku: item.sku,
-    name: item.name,
-    qty: t.qty,
-    unit: item.unit,
-    materialCost: item.materialCost,
-    labourCost,
-    otherCost: 0,
-    sellPrice: round2(unitCost * (1 + MARKUP_15)),
-    isTypicalTemplate: true,
-  };
+const cust1 = matchCustomers(parsed1.commands.find((c) => c.customerQuery)?.customerQuery)[0] ?? SEED_CUSTOMERS[0];
+const lines1 = buildLinesFromParsed(parsed1.commands);
+const checkCmd1 = parsed1.commands.find((c) => c.type === 'check_margin');
+const eval1 = evaluateQuote({
+  lines: lines1,
+  customer: cust1,
+  advisoryOffer: checkCmd1?.amount
+    ? { amount: checkCmd1.amount, includesGst: true }
+    : undefined,
 });
 
-const cust1 = findCustomer('cust-surya-avadi');
-const eval1 = evaluateQuote({ lines: lines1, customer: cust1 });
-
-console.log('\n  Quote lines (after 15% markup, labour ₹180/point):');
+console.log(`\n  Input: "${speech1}"`);
+console.log(`  Detected: ${parsed1.detectedLanguage} | Commands: ${parsed1.commands.map((c) => c.type + (c.sku ? '/' + c.sku : '')).join(', ')}`);
 eval1.lines.forEach((l) =>
-  console.log(`    ${l.name.padEnd(36)} ×${l.qty} ${l.unit.padEnd(6)} sell=${l.sellPrice.toFixed(0).padStart(5)} taxable=${l.lineTaxable.toFixed(2).padStart(10)} gst=${l.lineGst.toFixed(2).padStart(8)} total=${l.lineTotal.toFixed(2).padStart(10)}`)
+  console.log(`    ${l.name.padEnd(40)} qty=${l.displayDashQty ? '-' : l.qty} taxable=${l.lineTaxable.toFixed(2)} gst=${l.lineGst.toFixed(2)} total=${l.lineTotal.toFixed(2)}`)
 );
-
 console.log('');
 kv('GST rule', eval1.gstRuleBadge);
 kv('Taxable total', eval1.taxableTotal.toFixed(2));
 kv('CGST', eval1.cgst.toFixed(2));
 kv('SGST', eval1.sgst.toFixed(2));
-kv('Grand Total (incl. GST)', eval1.grandTotal.toFixed(2));
+kv('Grand Total (catalog)', eval1.grandTotal.toFixed(2));
 kv('Total cost', eval1.totalCost.toFixed(2));
-kv('Profit (₹)', eval1.profit.toFixed(2));
-kv('Profit % on cost', (eval1.profitPctOnCost * 100).toFixed(1) + '%');
-kv('Margin floor', eval1.floor.toFixed(2));
-kv('Traffic light', eval1.trafficLight);
-kv('30% Advance', eval1.advance30.toFixed(2));
+kv('Profit (catalog)', formatINR(eval1.profit, 0));
+kv('40% Advance', eval1.advance40.toFixed(2));
 kv('Counter-offer pre-GST', formatINR(eval1.counterOfferPreGst, 0));
 kv('Counter-offer with GST', formatINR(eval1.counterOfferWithGst, 0));
+if (eval1.marginCheckAdvisory) {
+  kv('Check margin @ 2,05,000 all-in', `${eval1.marginCheckAdvisory.light} (profit ${formatINR(eval1.marginCheckAdvisory.profit, 0)}, ${(eval1.marginCheckAdvisory.markupPct * 100).toFixed(1)}%)`);
+}
+kv(`Stale rates (asOf ${AS_OF_DATE})`, getStaleItemsInQuote(lines1, {}, AS_OF_DATE).map((s) => s.sku).join(', ') || 'none');
 
-// ─── SCENARIO 2: 5kW Turnkey Solar + check_margin 260000 all-in ──────────────
-hr('SCENARIO 2 — Solar 5kW EPC + margin check ₹2,60,000 all-in (Surya · Tambaram)');
+// ─── SCENARIO 2: Tamil · CCTV & Cable ────────────────────────────────────────
+hr('SCENARIO 2 — தமிழ் · CCTV & 50m Cable (Karthik · Ambattur)');
 
 const speech2 =
-  'Quote for Surya Tambaram: 1 5kW turnkey solar system, check margin at 260000 all in';
+  'கார்த்திக் அம்பத்தூர்: 2 சிசிடிவி கேமரா சுவிட்ச்போர்டு செட்டப் மற்றும் 50 மீட்டர் கேபிள் கொட்டேஷன் போடுங்க';
 const parsed2 = parseCommandsWithFallback(speech2);
+const cust2 = matchCustomers(parsed2.commands.find((c) => c.customerQuery)?.customerQuery)[0] ?? SEED_CUSTOMERS[1];
+const lines2 = buildLinesFromParsed(parsed2.commands);
+const eval2 = evaluateQuote({ lines: lines2, customer: cust2 });
+
 console.log(`\n  Input: "${speech2}"`);
-console.log(`  Commands: ${parsed2.commands.map((c) => c.type + (c.sku ? '/' + c.sku : '') + (c.amount !== undefined ? ' amt=' + c.amount : '')).join(', ')}`);
-
-const sol5kw = findItem('SOL-5KW-EPC');
-const cust2 = findCustomer('cust-surya-tambaram');
-const lines2: QuoteLineInput[] = [
-  {
-    id: 's2-sol5kw',
-    sku: sol5kw.sku,
-    name: sol5kw.name,
-    qty: 1,
-    unit: sol5kw.unit,
-    materialCost: sol5kw.materialCost,
-    labourCost: sol5kw.labourCost,
-    otherCost: 0,
-    sellPrice: sol5kw.sellPrice,
-  },
-];
-
-const eval2 = evaluateQuote({
-  lines: lines2,
-  customer: cust2,
-  advisoryOffer: { amount: 260000, includesGst: true },
-});
-
+console.log(`  Detected: ${parsed2.detectedLanguage} | Customer: ${cust2.name} (${cust2.area})`);
+eval2.lines.forEach((l) =>
+  console.log(`    ${l.name.padEnd(40)} qty=${l.qty} ${l.unit} taxable=${l.lineTaxable.toFixed(2)} gst=${l.lineGst.toFixed(2)} total=${l.lineTotal.toFixed(2)}`)
+);
 console.log('');
-kv('SKU', sol5kw.sku);
-kv('solarTurnkey', 'true (70% @5% + 30% @18% = 8.9% eff.)');
-kv('Material cost', formatINR(sol5kw.materialCost, 0));
-kv('Labour cost', formatINR(sol5kw.labourCost, 0));
-kv('Catalog sell price', formatINR(sol5kw.sellPrice, 0));
 kv('GST rule', eval2.gstRuleBadge);
-
-if (eval2.lines[0]?.solarSplit) {
-  const sp = eval2.lines[0].solarSplit!;
-  kv('  Goods 70% taxable', sp.goodsTaxable.toFixed(2));
-  kv('  Goods GST @5%', sp.goodsGst5.toFixed(2));
-  kv('  Service 30% taxable', sp.serviceTaxable.toFixed(2));
-  kv('  Service GST @18%', sp.serviceGst18.toFixed(2));
-}
-
-kv('Taxable total (catalog price)', eval2.taxableTotal.toFixed(2));
-kv('Total GST', eval2.totalGst.toFixed(2));
-kv('Grand total (catalog price)', eval2.grandTotal.toFixed(2));
-kv('30% advance', eval2.advance30.toFixed(2));
+kv('Taxable total', eval2.taxableTotal.toFixed(2));
+kv('CGST + SGST', `${eval2.cgst.toFixed(2)} + ${eval2.sgst.toFixed(2)}`);
+kv('Grand Total (incl. GST)', eval2.grandTotal.toFixed(2));
 kv('Total cost', eval2.totalCost.toFixed(2));
-kv('Profit (catalog)', formatINR(eval2.profit, 0));
-kv('Traffic light (catalog)', eval2.trafficLight);
+kv('Profit (₹)', formatINR(eval2.profit, 0));
+kv('Profit % on cost', (eval2.profitPctOnCost * 100).toFixed(1) + '%');
+kv('Traffic light', eval2.trafficLight);
+kv('40% Advance', eval2.advance40.toFixed(2));
 
-console.log('\n  Margin check at ₹2,60,000 all-in:');
-if (eval2.marginCheckAdvisory) {
-  kv('  Net taxable at 2,60,000', eval2.marginCheckAdvisory.netTaxable.toFixed(2));
-  kv('  Profit at 2,60,000', formatINR(eval2.marginCheckAdvisory.profit, 0));
-  kv('  Markup% at 2,60,000', (eval2.marginCheckAdvisory.markupPct * 100).toFixed(1) + '%');
-  kv('  Advisory light', eval2.marginCheckAdvisory.light);
-  console.log(`\n  Advisory message:\n  → ${eval2.marginCheckAdvisory.message}`);
-}
-
-// ─── SCENARIO 3: B2B Battery + IGST + check_margin 420000 all-in ─────────────
-hr('SCENARIO 3 — B2B Factory Battery (Kaveri Auto Parts · Karnataka → IGST)');
+// ─── SCENARIO 3: Hindi · B2B Inverter & Battery (Kaveri · IGST) ─────────────
+hr('SCENARIO 3 — हिन्दी · B2B Inverter & Battery 95k all-in (Kaveri · IGST)');
 
 const speech3 =
-  'Quote for Kaveri Auto Parts: 10 industrial lithium battery packs and 1 battery rack installation, customer wants 420000 all in, check my margin';
+  'कावेरी फैक्ट्री के लिए 1 बी2बी इन्वर्टर और बैटरी पैक का कोटेशन बनाओ, कस्टमर 95000 ऑल इन मांग रहा है, मार्जिन चेक करो';
 const parsed3 = parseCommandsWithFallback(speech3);
-console.log(`\n  Input: "${speech3}"`);
-console.log(`  Commands: ${parsed3.commands.map((c) => c.type + (c.sku ? '/' + c.sku : '') + (c.qty !== undefined ? ' qty=' + c.qty : '') + (c.amount !== undefined ? ' amt=' + c.amount : '')).join(', ')}`);
-
-const bat48 = findItem('B2B-BAT-48');
-const rackCm = findItem('B2B-RACK-CM');
-const cust3 = findCustomer('cust-kaveri');
-const lines3: QuoteLineInput[] = [
-  {
-    id: 's3-bat',
-    sku: bat48.sku,
-    name: bat48.name,
-    qty: 10,
-    unit: bat48.unit,
-    materialCost: bat48.materialCost,
-    labourCost: bat48.labourCost,
-    otherCost: 0,
-    sellPrice: bat48.sellPrice,
-  },
-  {
-    id: 's3-rack',
-    sku: rackCm.sku,
-    name: rackCm.name,
-    qty: 1,
-    unit: rackCm.unit,
-    materialCost: rackCm.materialCost,
-    labourCost: rackCm.labourCost,
-    otherCost: 0,
-    sellPrice: rackCm.sellPrice,
-  },
-];
-
+const cust3 = matchCustomers(parsed3.commands.find((c) => c.customerQuery)?.customerQuery)[0] ?? SEED_CUSTOMERS[3];
+const lines3 = buildLinesFromParsed(parsed3.commands);
+const checkCmd3 = parsed3.commands.find((c) => c.type === 'check_margin');
 const eval3 = evaluateQuote({
   lines: lines3,
   customer: cust3,
-  advisoryOffer: { amount: 420000, includesGst: true },
+  advisoryOffer: checkCmd3?.amount
+    ? { amount: checkCmd3.amount, includesGst: true }
+    : undefined,
 });
 
+console.log(`\n  Input: "${speech3}"`);
+console.log(`  Detected: ${parsed3.detectedLanguage} | Customer: ${cust3.name} (${cust3.area})`);
 console.log('');
 kv('GST rule', eval3.gstRuleBadge);
-kv('Customer GSTIN', cust3.gstin ?? '—');
-kv('10× B2B-BAT-48 sell', formatINR(bat48.sellPrice * 10, 0));
-kv('1× B2B-RACK-CM sell', formatINR(rackCm.sellPrice, 0));
-kv('Taxable total', eval3.taxableTotal.toFixed(2));
+kv('Taxable total (catalog)', eval3.taxableTotal.toFixed(2));
 kv('IGST (18%)', eval3.igst.toFixed(2));
-kv('Grand total (catalog)', eval3.grandTotal.toFixed(2));
+kv('Grand Total (catalog)', eval3.grandTotal.toFixed(2));
 kv('Total cost', eval3.totalCost.toFixed(2));
 kv('Profit (catalog)', formatINR(eval3.profit, 0));
-kv('Profit % on cost', (eval3.profitPctOnCost * 100).toFixed(1) + '%');
-kv('Traffic light (catalog)', eval3.trafficLight);
-kv('30% advance', eval3.advance30.toFixed(2));
-
-console.log('\n  Margin check at ₹4,20,000 all-in:');
+kv('40% Advance (catalog)', eval3.advance40.toFixed(2));
 if (eval3.marginCheckAdvisory) {
-  kv('  Net taxable at 4,20,000', eval3.marginCheckAdvisory.netTaxable.toFixed(2));
-  kv('  Profit at 4,20,000', formatINR(eval3.marginCheckAdvisory.profit, 0));
-  kv('  Markup% at 4,20,000', (eval3.marginCheckAdvisory.markupPct * 100).toFixed(1) + '%');
-  kv('  Advisory light', eval3.marginCheckAdvisory.light);
-  console.log(`\n  Advisory message:\n  → ${eval3.marginCheckAdvisory.message}`);
+  kv('Check margin @ 95,000 all-in', `${eval3.marginCheckAdvisory.light} (net taxable ${eval3.marginCheckAdvisory.netTaxable.toFixed(2)}, profit ${formatINR(eval3.marginCheckAdvisory.profit, 0)}, ${(eval3.marginCheckAdvisory.markupPct * 100).toFixed(1)}%)`);
 }
 
-// ─── SCENARIO 4: set_final_price → 30% advance → variation → invoice balance ─
-hr('SCENARIO 4 — set_final_price → advance → variation → invoice balance (Kaveri)');
+// ─── SCENARIO 4: 40% Advance → Variation → Invoice Balance Due ───────────────
+hr('SCENARIO 4 — 40% Advance → Variation → Invoice Balance Due (Kaveri)');
 
-// Owner sets final deal price 4,00,000 all-in
-const FINAL_PRICE = 400000;
-const eval4 = evaluateQuote({
-  lines: lines3,
+const lockedTotal = 100000;
+const eval4 = evaluateQuote({ lines: lines3, customer: cust3, finalTotal: lockedTotal });
+const deal = makeDeal({
   customer: cust3,
-  finalTotal: FINAL_PRICE,
-});
-
-console.log('\n  set_final_price = ₹4,00,000 (proportional discount applied):');
-kv('  Scaled taxable total', eval4.taxableTotal.toFixed(2));
-kv('  IGST on scaled', eval4.igst.toFixed(2));
-kv('  Grand total (locked)', eval4.grandTotal.toFixed(2));
-kv('  Round-off', eval4.roundOff.toFixed(2));
-kv('  Profit at 4,00,000', formatINR(eval4.profit, 0));
-kv('  Margin traffic light', eval4.trafficLight);
-
-const advance30_s4 = eval4.advance30;
-kv('  30% advance', advance30_s4.toFixed(2));
-
-// Build a deal record
-const dealKaveri = makeDeal({
-  customer: cust3,
-  quoteNumber: 'BQ-201',
+  quoteNumber: 'BQ-101',
   status: 'INVOICED',
   lines: lines3,
   evaluatedLines: eval4.lines,
   grandTotal: eval4.grandTotal,
-  advance30: advance30_s4,
+  advance40: eval4.advance40,
   taxableTotal: eval4.taxableTotal,
   cgst: eval4.cgst,
   sgst: eval4.sgst,
@@ -281,36 +183,25 @@ const dealKaveri = makeDeal({
   totalGst: eval4.totalGst,
   isIntraState: eval4.isIntraState,
   upiUri: eval4.upiUri,
-  finalTotal: FINAL_PRICE,
+  finalTotal: lockedTotal,
 });
 
-// Record advance payment of ₹1,20,000
-const recordedAdvance = 120000;
-dealKaveri.advanceReceived = recordedAdvance;
-
-// Add variation: 1 extra MCB (EL-MCB-1P at catalog sell price)
-const mcb = findItem('EL-MCB-1P');
-const varAmount = round2(mcb.sellPrice * 1.18); // incl. GST
-dealKaveri.variations = [
-  {
-    id: 'var-1',
-    description: `Add 1× MCB (${mcb.sku}) incl. GST`,
-    amount: varAmount,
-    createdAt: new Date().toISOString(),
-  },
+// 40% advance received
+deal.advanceReceived = eval4.advance40;
+// Mid-job variation: 20 Mtrs Cable (CAB-4SQ) incl. 18% GST
+const cable = findItem('CAB-4SQ');
+const varAmt = round2(cable.sellPrice * 20 * 1.18);
+deal.variations = [
+  { id: 'v1', description: 'Add 20 Mtrs Cable (CAB-4SQ) incl. GST', amount: varAmt, createdAt: new Date().toISOString() },
 ];
-dealKaveri.variationTotal = varAmount;
+deal.variationTotal = varAmt;
+const balanceDue = computeBalanceDue(deal);
 
-const balanceDue = computeBalanceDue(dealKaveri);
+kv('Locked Grand Total', formatINR(deal.grandTotal, 2));
+kv('40% Advance Received', formatINR(deal.advanceReceived, 2));
+kv('Variation (20m Cable incl. GST)', formatINR(varAmt, 2));
+kv('Balance Due (60% + variation)', formatINR(balanceDue, 2));
 
-console.log('\n  Invoice balance calculation:');
-kv('  Grand total (locked)', formatINR(dealKaveri.grandTotal, 0));
-kv('  Variation (1× MCB incl. GST)', formatINR(varAmount, 2));
-kv('  Advance received', formatINR(recordedAdvance, 0));
-kv('  Balance due', formatINR(balanceDue, 2));
-kv('  Deal status after payment', balanceDue <= 0 ? 'PAID' : 'INVOICED');
-
-console.log('\n' + '═'.repeat(60));
-console.log('  ✓ All 4 scenarios completed. Numbers above are engine-computed.');
-console.log('  Demo values only — verify GST/HSN with your CA.');
-console.log('═'.repeat(60) + '\n');
+console.log('\n' + '═'.repeat(64));
+console.log('  ✓ All 4 scenarios completed. Demo values only — verify with CA.');
+console.log('═'.repeat(64) + '\n');
