@@ -75,6 +75,7 @@ import QuoteWorkspace from '@/components/QuoteWorkspace';
 import KhataLedger from '@/components/KhataLedger';
 import SimulatedWhatsApp from '@/components/SimulatedWhatsApp';
 import DealLifecyclePanel from '@/components/DealLifecyclePanel';
+import GlassTabBar from '@/components/GlassTabBar';
 
 interface AnalyzeApiResponse {
   parsed: ParsedSpeechResult;
@@ -997,8 +998,8 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen text-[#0E1A2B]">
-      <header className="sticky top-0 z-30 border-b border-white/15 bg-[#072E34]/85 text-white backdrop-blur-xl shadow-[0_8px_24px_rgba(7,46,52,0.18)]">
+    <div className="min-h-screen text-slate-900">
+      <header className="sticky top-0 z-30 border-b border-white/80 bg-white/60 text-slate-900 backdrop-blur-2xl shadow-[0_4px_24px_rgba(15,23,42,0.06)]">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
             {/* Inline Bill-Book Brand Mark */}
@@ -1010,28 +1011,28 @@ export default function HomePage() {
               aria-hidden="true"
               className="shrink-0"
             >
-              <rect x="2" y="3" width="20" height="22" rx="3" fill="#0F4E57" />
-              <rect x="6" y="3" width="16" height="22" rx="2" fill="#146E7A" />
+              <rect x="2" y="3" width="20" height="22" rx="3" fill="#1D4ED8" />
+              <rect x="6" y="3" width="16" height="22" rx="2" fill="#2563EB" />
               <line x1="9" y1="9" x2="18" y2="9" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
               <line x1="9" y1="13.5" x2="18" y2="13.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
               <line x1="9" y1="18" x2="14.5" y2="18" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="22" cy="21" r="5" fill="#10B981" />
+              <circle cx="22" cy="21" r="5" fill="#0F172A" />
               <path d="M20 21l1.4 1.4 2.6-2.8" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-white sm:text-lg">
+                <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
                   BolQuote AI
                 </h1>
-                <span className="text-xs font-medium text-[#A8D5DB]">
+                <span className="text-xs font-medium text-slate-500">
                   Speak the quote
                 </span>
-                <span className="hidden sm:inline-block rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
+                <span className="hidden sm:inline-block rounded-lg border border-white/85 bg-white/65 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
                   {DEMO_COMPANY.name} · Prop: {DEMO_COMPANY.proprietor}
                 </span>
               </div>
-              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#B7DCE1]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
                 No audio stored. Rates, quotes &amp; Customer Dues stay in browser localStorage.
               </p>
             </div>
@@ -1043,17 +1044,21 @@ export default function HomePage() {
               aria-expanded={menuOpen}
               aria-haspopup="menu"
               onClick={() => setMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/12 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/20"
+              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold backdrop-blur-xl transition-all duration-200 active:scale-[0.98] ${
+                menuOpen
+                  ? 'border-white bg-white/85 text-blue-700 shadow-[0_8px_24px_-4px_rgba(37,99,235,0.2),inset_0_1px_0_rgba(255,255,255,1)] ring-1 ring-blue-500/20'
+                  : 'border-white/85 bg-white/55 text-slate-800 shadow-[0_4px_16px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-white/80'
+              }`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  engineMode === 'gemini' || sessionApiKey ? 'bg-[#34D399]' : 'bg-[#67E8F9]'
+                  engineMode === 'gemini' || sessionApiKey ? 'bg-blue-600' : 'bg-slate-400'
                 }`}
               />
               <Menu className="h-4 w-4" />
               <span>Menu</span>
               <ChevronDown
-                className={`h-3.5 w-3.5 text-white/75 transition-transform ${
+                className={`h-3.5 w-3.5 opacity-70 transition-transform duration-200 ${
                   menuOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -1062,32 +1067,22 @@ export default function HomePage() {
             {menuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-12 z-40 w-80 rounded-2xl border border-white/80 bg-white/90 p-4 text-[#0E1A2B] backdrop-blur-2xl shadow-[0_20px_50px_rgba(14,26,43,0.22)]"
+                className="absolute right-0 top-12 z-40 w-80 rounded-2xl border border-white/85 bg-white/60 p-4 text-slate-900 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_24px_60px_-12px_rgba(15,23,42,0.24),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-slate-900/5"
               >
                 {/* Engine Status */}
-                <div className="rounded-xl border border-[#DCE5EF] bg-white/70 p-3">
+                <div className="glass-sub rounded-xl p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0E1A2B]">
-                      <Cpu
-                        className={`h-3.5 w-3.5 ${
-                          engineMode === 'gemini' ? 'text-[#0D7A49]' : 'text-[#0A5C66]'
-                        }`}
-                      />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Cpu className="h-3.5 w-3.5 text-blue-600" />
                       {engineMode === 'gemini'
                         ? 'Gemini Multimodal Active'
                         : 'Built-in Engine'}
                     </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        engineMode === 'gemini'
-                          ? 'bg-[#E8F7F0] text-[#085A35]'
-                          : 'bg-[#E6F3F4] text-[#084A52]'
-                      }`}
-                    >
+                    <span className="rounded-full border border-blue-200/80 bg-blue-500/10 px-2 py-0.5 text-[10px] font-bold text-blue-700 backdrop-blur-md">
                       {engineMode === 'gemini' ? 'Cloud Audio' : 'Offline Ready'}
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] text-[#4B5B70]">
+                  <p className="mt-1 text-[11px] text-slate-700">
                     {engineMode === 'gemini'
                       ? 'Live Gemini multimodal audio transcription and parsing active.'
                       : `Zero-key deterministic parser active (${engineReason}).`}
@@ -1095,26 +1090,26 @@ export default function HomePage() {
                 </div>
 
                 {/* Session-only Gemini API Key */}
-                <div className="mt-3 rounded-xl border border-[#DCE5EF] bg-white/70 p-3">
+                <div className="glass-sub mt-3 rounded-xl p-3">
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label
                       htmlFor="menu-gemini-key"
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0E1A2B]"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900"
                     >
-                      <KeyRound className="h-3.5 w-3.5 text-[#0A5C66]" />
+                      <KeyRound className="h-3.5 w-3.5 text-blue-600" />
                       Session Gemini API Key
                     </label>
                     {sessionApiKey ? (
-                      <span className="rounded-full bg-[#E8F7F0] px-2 py-0.5 text-[10px] font-bold text-[#085A35]">
+                      <span className="rounded-full border border-blue-200/80 bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-700 backdrop-blur-md">
                         Key Set
                       </span>
                     ) : engineMode === 'fallback' ? (
-                      <span className="rounded-full bg-[#FEF4E4] px-2 py-0.5 text-[10px] font-bold text-[#8A4D00]">
+                      <span className="rounded-full border border-amber-300/80 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-900 backdrop-blur-md">
                         Key not set
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-[11px] text-[#4B5B70] mb-2 leading-snug">
+                  <p className="text-[11px] text-slate-700 mb-2 leading-snug">
                     Kept only in memory for this tab; never saved to disk or repo.
                   </p>
                   <input
@@ -1123,20 +1118,20 @@ export default function HomePage() {
                     value={sessionApiKey}
                     onChange={(e) => setSessionApiKey(e.target.value)}
                     placeholder="AIza..."
-                    className="w-full rounded-lg border border-[#D4DCE6] bg-white px-2.5 py-1.5 text-xs text-[#0E1A2B] focus:border-[#0A5C66] focus:outline-none"
+                    className="w-full rounded-lg border border-white/85 bg-white/55 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 backdrop-blur-md focus:border-blue-500 focus:bg-white/80 focus:outline-none"
                   />
-                  <div className="mt-2 flex justify-end gap-1.5">
+                  <div className="mt-2.5 flex justify-end gap-1.5">
                     <button
                       type="button"
                       onClick={() => setSessionApiKey('')}
-                      className="rounded-md px-2.5 py-1 text-xs font-medium text-[#4B5B70] hover:bg-[#F3F5F8]"
+                      className="rounded-lg border border-white/80 bg-white/50 px-2.5 py-1 text-xs font-medium text-slate-700 backdrop-blur-md transition hover:bg-white/80"
                     >
                       Clear
                     </button>
                     <button
                       type="button"
                       onClick={() => setMenuOpen(false)}
-                      className="rounded-md bg-[#0A5C66] px-3 py-1 text-xs font-semibold text-white hover:bg-[#084A52]"
+                      className="rounded-lg border border-blue-400/60 bg-blue-600/85 px-3 py-1 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.25),inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-md transition hover:bg-blue-600"
                     >
                       Done
                     </button>
@@ -1144,7 +1139,7 @@ export default function HomePage() {
                 </div>
 
                 {/* Workspace Actions */}
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#DCE5EF] pt-3">
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/70 pt-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -1152,7 +1147,7 @@ export default function HomePage() {
                       setMenuOpen(false);
                     }}
                     disabled={undoStack.length === 0}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4DCE6] bg-white/80 px-3 py-2 text-xs font-semibold text-[#0E1A2B] transition hover:bg-white disabled:opacity-40"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/85 bg-white/60 px-3 py-2 text-xs font-semibold text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] backdrop-blur-md transition hover:bg-white/85 disabled:opacity-40"
                   >
                     <Undo2 className="h-3.5 w-3.5" />
                     Undo{undoStack.length > 0 ? ` (${undoStack.length})` : ''}
@@ -1163,7 +1158,7 @@ export default function HomePage() {
                       handleClearData();
                       setMenuOpen(false);
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5B7B7] bg-[#FDECEC] px-3 py-2 text-xs font-semibold text-[#9E1C1C] transition hover:bg-[#FAD6D6]"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-300/80 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 shadow-[0_4px_12px_rgba(220,38,38,0.12),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-md transition hover:bg-red-500/25"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Clear data
@@ -1179,7 +1174,7 @@ export default function HomePage() {
       {(disambiguationMatches.length > 0 || pendingMissingPrompt) && (
         <div className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6 space-y-2">
           {disambiguationMatches.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#94CBD1] bg-[#E6F3F4] px-4 py-2.5 text-xs text-[#04282D]">
+            <div className="glass-panel flex flex-wrap items-center justify-between gap-2 rounded-xl border-blue-200 px-4 py-2.5 text-xs text-slate-900">
               <span className="font-semibold">
                 Which {disambiguationMatches[0].name}? (Tap or say the area)
               </span>
@@ -1192,7 +1187,7 @@ export default function HomePage() {
                       setSelectedCustomerId(m.id);
                       setDisambiguationMatches([]);
                     }}
-                    className="rounded-lg bg-[#0A5C66] px-3 py-1 text-xs font-semibold text-white hover:bg-[#084A52]"
+                    className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700"
                   >
                     {formatCustomerLabel(m)}
                   </button>
@@ -1201,7 +1196,7 @@ export default function HomePage() {
             </div>
           )}
           {pendingMissingPrompt && (
-            <div className="rounded-xl border border-[#F5D0A9] bg-[#FEF4E4] px-4 py-2.5 text-xs font-semibold text-[#7C4000]">
+            <div className="glass-panel rounded-xl border-amber-300/80 bg-amber-50/80 px-4 py-2.5 text-xs font-semibold text-amber-900">
               {pendingMissingPrompt}
             </div>
           )}
@@ -1238,78 +1233,40 @@ export default function HomePage() {
             }}
           />
 
-          {/* Segmented Workspace Tabs */}
-          <div className="glass-panel inline-flex flex-wrap items-center gap-1 rounded-2xl p-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('quote')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === 'quote'
-                  ? 'bg-[#0A5C66] text-white'
-                  : 'text-[#4B5B70] hover:bg-[#F3F5F8] hover:text-[#0E1A2B]'
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Quote &amp; Job Costing
-              {evaluation.lines.length > 0 && (
-                <span
-                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                    activeTab === 'quote'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[#E6F3F4] text-[#084A52]'
-                  }`}
-                >
-                  {evaluation.lines.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('channel')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === 'channel'
-                  ? 'bg-[#0A5C66] text-white'
-                  : 'text-[#4B5B70] hover:bg-[#F3F5F8] hover:text-[#0E1A2B]'
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              Deal &amp; WhatsApp
-              {deal && deal.status !== 'DRAFT' && (
-                <span
-                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    activeTab === 'channel'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[#E6F3F4] text-[#084A52]'
-                  }`}
-                >
-                  {deal.status}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('khata')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === 'khata'
-                  ? 'bg-[#0A5C66] text-white'
-                  : 'text-[#4B5B70] hover:bg-[#F3F5F8] hover:text-[#0E1A2B]'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              Customer Dues ({ledgerEntries.length})
-              {totalReceivable > 0 && (
-                <span
-                  className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                    activeTab === 'khata'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[#FDECEC] text-[#9E1C1C]'
-                  }`}
-                >
-                  {formatINR(totalReceivable, 0)}
-                </span>
-              )}
-            </button>
-          </div>
+          {/* Segmented Glass Workspace Tabs */}
+          <GlassTabBar
+            activeId={activeTab}
+            onChange={setActiveTab}
+            tabs={[
+              {
+                id: 'quote',
+                label: 'Quote & Job Costing',
+                icon: <FileText className="h-3.5 w-3.5" />,
+                badge:
+                  evaluation.lines.length > 0
+                    ? { text: String(evaluation.lines.length), tone: 'blue' }
+                    : undefined,
+              },
+              {
+                id: 'channel',
+                label: 'Deal & WhatsApp',
+                icon: <Smartphone className="h-3.5 w-3.5" />,
+                badge:
+                  deal && deal.status !== 'DRAFT'
+                    ? { text: deal.status, tone: 'blue' }
+                    : undefined,
+              },
+              {
+                id: 'khata',
+                label: `Customer Dues (${ledgerEntries.length})`,
+                icon: <BookOpen className="h-3.5 w-3.5" />,
+                badge:
+                  totalReceivable > 0
+                    ? { text: formatINR(totalReceivable, 0), tone: 'rose' }
+                    : undefined,
+              },
+            ]}
+          />
 
           {activeTab === 'quote' && (
             <QuoteWorkspace

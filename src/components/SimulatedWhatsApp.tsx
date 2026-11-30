@@ -308,7 +308,7 @@ export default function SimulatedWhatsApp({
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendCustomer()}
               placeholder='Type "yes" or any reply…'
-              className="flex-1 rounded-lg border border-[#D4DCE6] bg-white px-3 py-1.5 text-xs focus:border-[#0A5C66] focus:outline-none"
+              className="flex-1 rounded-lg border border-slate-200/90 bg-white/85 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
             />
             <button
               type="button"

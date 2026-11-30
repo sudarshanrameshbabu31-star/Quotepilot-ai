@@ -65,8 +65,8 @@ function StatusStrip({ status }: { status: DealStatus }) {
                 active
                   ? DEAL_STATUS_COLOR[s]
                   : past
-                  ? 'border-[#C5E4E7] bg-[#E6F3F4]/60 text-[#084A52]'
-                  : 'border-[#E2E8F0] bg-white text-[#8695A8]'
+                  ? 'border-blue-200 bg-blue-50/80 text-blue-800'
+                  : 'border-white/80 bg-white/60 text-slate-400'
               }`}
             >
               {past && <Check className="h-3 w-3" />}
@@ -75,7 +75,7 @@ function StatusStrip({ status }: { status: DealStatus }) {
             {i < DEAL_STATUS_ORDER.length - 1 && (
               <span
                 className={`h-px w-2.5 shrink-0 ${
-                  past ? 'bg-[#0A5C66]' : 'bg-[#CBD5E1]'
+                  past ? 'bg-blue-500' : 'bg-slate-300'
                 }`}
               />
             )}
@@ -152,13 +152,12 @@ export default function DealLifecyclePanel({
 
   return (
     <section className="glass-panel rounded-2xl overflow-hidden">
-      {/* Header + Connected Stepper */}
       <div className="glass-header-bar space-y-2.5 px-4 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Briefcase className="h-4 w-4 text-[#0A5C66]" />
-            <span className="text-[14px] font-bold text-[#0E1A2B]">Deal Lifecycle</span>
-            <span className="rounded-md bg-[#E8EDF3] px-2 py-0.5 text-[11px] font-bold text-[#0E1A2B] tabular-nums">
+            <Briefcase className="h-4 w-4 text-blue-600" />
+            <span className="text-[14px] font-bold text-slate-900">Deal Lifecycle</span>
+            <span className="rounded-md bg-white/80 border border-white px-2 py-0.5 text-[11px] font-bold text-slate-800 tabular-nums">
               {quoteNumber}
             </span>
           </div>
@@ -167,41 +166,39 @@ export default function DealLifecyclePanel({
       </div>
 
       <div className="p-4 space-y-3.5">
-        {/* DRAFT: guidance only */}
         {status === 'DRAFT' && !isPreview && (
-          <div className="rounded-xl border border-[#E6EAEF] bg-[#FAFBFD] px-4 py-3 text-xs text-[#4B5B70]">
-            <p className="font-semibold text-[#0E1A2B] mb-1">In Draft</p>
+          <div className="glass-sub rounded-xl px-4 py-3 text-xs text-slate-600">
+            <p className="font-semibold text-slate-900 mb-1">In Draft</p>
             <p>
               Refine items by voice or table edits. When ready, click{' '}
-              <strong className="text-[#0E1A2B]">Generate Quote</strong> in the Quote &amp; Job Costing tab.
+              <strong className="text-slate-900">Generate Quote</strong> in the Quote &amp; Job Costing tab.
             </p>
           </div>
         )}
 
-        {/* PREVIEW: locked amounts + download + confirm */}
         {isPreview && (
-          <div className="rounded-xl border-2 border-[#0A5C66] bg-[#E6F3F4]/55 p-4 space-y-3">
+          <div className="rounded-xl border-2 border-blue-500/80 bg-blue-50/70 backdrop-blur-md p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <Lock className="h-4 w-4 text-[#0A5C66]" />
-              <span className="text-sm font-bold text-[#04282D]">
+              <Lock className="h-4 w-4 text-blue-600" />
+              <span className="text-sm font-bold text-slate-900">
                 Preview — amounts locked
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-lg bg-white/90 border border-[#C5E4E7] p-2.5">
-                <p className="text-[#4B5B70]">Grand Total (GST incl.)</p>
-                <p className="mt-0.5 text-lg font-extrabold text-[#0E1A2B] tabular-nums">
+              <div className="glass-sub rounded-lg p-2.5">
+                <p className="text-slate-600">Grand Total (GST incl.)</p>
+                <p className="mt-0.5 text-lg font-extrabold text-slate-900 tabular-nums">
                   {formatINR(evaluation.grandTotal, 0)}
                 </p>
               </div>
-              <div className="rounded-lg bg-white/90 border border-[#C5E4E7] p-2.5">
-                <p className="text-[#4B5B70]">40% Advance</p>
-                <p className="mt-0.5 text-lg font-extrabold text-[#085A35] tabular-nums">
+              <div className="glass-sub rounded-lg p-2.5">
+                <p className="text-slate-600">40% Advance</p>
+                <p className="mt-0.5 text-lg font-extrabold text-blue-700 tabular-nums">
                   {formatINR(evaluation.advance40, 0)}
                 </p>
               </div>
             </div>
-            <div className="text-[11px] font-medium text-[#084A52] tabular-nums">
+            <div className="text-[11px] font-medium text-blue-800 tabular-nums">
               {evaluation.isIntraState
                 ? `CGST ${formatINR(evaluation.cgst, 0)} + SGST ${formatINR(evaluation.sgst, 0)}`
                 : `IGST ${formatINR(evaluation.igst, 0)} (inter-state)`}
@@ -210,16 +207,16 @@ export default function DealLifecyclePanel({
               <button
                 type="button"
                 onClick={onDownloadPdf}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4DCE6] bg-white px-3 py-1.5 text-xs font-semibold text-[#0E1A2B] hover:bg-[#F3F5F8]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/90 bg-white/85 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white"
               >
-                <FileDown className="h-3.5 w-3.5 text-[#0A5C66]" />
+                <FileDown className="h-3.5 w-3.5 text-blue-600" />
                 Download PDF
               </button>
               <button
                 type="button"
                 onClick={handleConfirm}
                 disabled={isSending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A5C66] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#084A52] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 {isSending ? (
                   'Sending…'
@@ -231,59 +228,57 @@ export default function DealLifecyclePanel({
                 )}
               </button>
             </div>
-            <p className="text-[11px] text-[#4B5B70]">
+            <p className="text-[11px] text-slate-600">
               Nothing is marked sent before you tap Confirm &amp; Send.
             </p>
           </div>
         )}
 
-        {/* QUOTED / ACCEPTED */}
         {(status === 'QUOTED' || status === 'ACCEPTED') && (
-          <div className="rounded-xl border border-[#DDE3EC] bg-[#FAFBFD] px-4 py-3 space-y-2">
-            <p className="text-xs font-bold text-[#0E1A2B]">
+          <div className="glass-sub rounded-xl px-4 py-3 space-y-2">
+            <p className="text-xs font-bold text-slate-900">
               Quote sent to {customer.name} · {customer.area}
             </p>
-            <p className="text-xs text-[#4B5B70] tabular-nums">
-              Total: <strong className="text-[#0E1A2B]">{formatINR(deal?.grandTotal ?? 0, 0)}</strong>
+            <p className="text-xs text-slate-600 tabular-nums">
+              Total: <strong className="text-slate-900">{formatINR(deal?.grandTotal ?? 0, 0)}</strong>
               {' · '}
               40% Advance:{' '}
-              <strong className="text-[#085A35]">{formatINR(deal?.advance40 ?? 0, 0)}</strong>
+              <strong className="text-blue-700">{formatINR(deal?.advance40 ?? 0, 0)}</strong>
             </p>
             <button
               type="button"
               onClick={onOpenWhatsApp}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D7A49] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#085A35]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
             >
-              <Share2 className="h-3.5 w-3.5" />
+              <Share2 className="h-3.5 w-3.5 text-emerald-400" />
               Open in WhatsApp
             </button>
-            <p className="text-[11px] text-[#708096]">
+            <p className="text-[11px] text-slate-500">
               WhatsApp opens with the message ready. You tap Send.
             </p>
           </div>
         )}
 
-        {/* JOB Card */}
         {(status === 'JOB' || status === 'INVOICED' || status === 'PAID') && (
-          <div className="rounded-xl border border-[#C5E4E7] bg-[#E6F3F4]/55 px-4 py-3 space-y-2">
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/65 backdrop-blur-md px-4 py-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Briefcase className="h-4 w-4 text-[#0A5C66]" />
-                <span className="text-xs font-bold text-[#04282D]">Job Card</span>
+                <Briefcase className="h-4 w-4 text-blue-600" />
+                <span className="text-xs font-bold text-slate-900">Job Card</span>
               </div>
-              <span className="text-xs font-bold text-[#0E1A2B] tabular-nums">
+              <span className="text-xs font-bold text-slate-900 tabular-nums">
                 Locked {formatINR(deal?.grandTotal ?? 0, 0)}
               </span>
             </div>
-            <p className="text-xs text-[#4B5B70]">
-              <strong className="text-[#0E1A2B]">Customer:</strong> {customer.name} ·{' '}
+            <p className="text-xs text-slate-600">
+              <strong className="text-slate-900">Customer:</strong> {customer.name} ·{' '}
               {customer.area} · {customer.project}
             </p>
             {status === 'JOB' && (
               <button
                 type="button"
                 onClick={onCreateInvoice}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A5C66] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#084A52]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
               >
                 <FileText className="h-3.5 w-3.5" />
                 Create Invoice
@@ -292,12 +287,11 @@ export default function DealLifecyclePanel({
           </div>
         )}
 
-        {/* INVOICED / PAID */}
         {(status === 'INVOICED' || status === 'PAID') && deal && (
           <div className="space-y-3">
             {status === 'INVOICED' && (
-              <div className="rounded-xl border border-[#DDE3EC] bg-[#FAFBFD] px-3.5 py-3 space-y-2">
-                <p className="text-xs font-semibold text-[#0E1A2B]">
+              <div className="glass-sub rounded-xl px-3.5 py-3 space-y-2">
+                <p className="text-xs font-semibold text-slate-900">
                   Add Variation (voice: &ldquo;add 1 MCB&rdquo;)
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -306,20 +300,20 @@ export default function DealLifecyclePanel({
                     value={varDesc}
                     onChange={(e) => setVarDesc(e.target.value)}
                     placeholder="Description…"
-                    className="flex-1 min-w-[140px] rounded-lg border border-[#D4DCE6] bg-white px-2.5 py-1.5 text-xs focus:border-[#0A5C66] focus:outline-none"
+                    className="flex-1 min-w-[140px] rounded-lg border border-slate-200/90 bg-white/85 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
                   />
                   <input
                     type="text"
                     value={varAmount}
                     onChange={(e) => setVarAmount(e.target.value)}
                     placeholder="₹ amt (neg to remove)"
-                    className="w-32 rounded-lg border border-[#D4DCE6] bg-white px-2.5 py-1.5 text-xs tabular-nums focus:border-[#0A5C66] focus:outline-none"
+                    className="w-32 rounded-lg border border-slate-200/90 bg-white/85 px-2.5 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
                   />
                   <button
                     type="button"
                     aria-label="Add variation"
                     onClick={handleAddVariation}
-                    className="rounded-lg bg-[#0A5C66] px-3 py-1.5 text-white hover:bg-[#084A52]"
+                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-white hover:bg-blue-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
@@ -329,12 +323,12 @@ export default function DealLifecyclePanel({
                     {deal.variations.map((v) => (
                       <div
                         key={v.id}
-                        className="flex items-center justify-between text-xs text-[#4B5B70]"
+                        className="flex items-center justify-between text-xs text-slate-600"
                       >
                         <span>{v.description}</span>
                         <span
                           className={`font-semibold tabular-nums ${
-                            v.amount >= 0 ? 'text-[#084A52]' : 'text-[#C62828]'
+                            v.amount >= 0 ? 'text-blue-700' : 'text-rose-600'
                           }`}
                         >
                           {v.amount >= 0 ? '+' : ''}
@@ -347,20 +341,19 @@ export default function DealLifecyclePanel({
               </div>
             )}
 
-            {/* Balance due summary */}
-            <div className="rounded-xl border border-[#F2DCBA] bg-[#FEF4E4]/65 px-4 py-3 space-y-1.5 tabular-nums">
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 px-4 py-3 space-y-1.5 tabular-nums">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#4B5B70]">Base Total</span>
-                <span className="font-semibold text-[#0E1A2B]">
+                <span className="text-slate-600">Base Total</span>
+                <span className="font-semibold text-slate-900">
                   {formatINR(deal.grandTotal, 0)}
                 </span>
               </div>
               {deal.variationTotal !== 0 && (
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#4B5B70]">Variations</span>
+                  <span className="text-slate-600">Variations</span>
                   <span
                     className={`font-semibold ${
-                      deal.variationTotal >= 0 ? 'text-[#084A52]' : 'text-[#C62828]'
+                      deal.variationTotal >= 0 ? 'text-blue-700' : 'text-rose-600'
                     }`}
                   >
                     {deal.variationTotal >= 0 ? '+' : ''}
@@ -369,43 +362,43 @@ export default function DealLifecyclePanel({
                 </div>
               )}
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#4B5B70]">Advance Received</span>
-                <span className="font-semibold text-[#085A35]">
+                <span className="text-slate-600">Advance Received</span>
+                <span className="font-semibold text-emerald-700">
                   - {formatINR(deal.advanceReceived, 0)}
                 </span>
               </div>
-              <div className="flex items-center justify-between border-t border-[#F2DCBA] pt-2 mt-1 text-sm font-bold">
-                <span className="text-[#7C4000]">Balance Due</span>
-                <span className={balanceDue <= 0 ? 'text-[#085A35]' : 'text-[#7C4000]'}>
+              <div className="flex items-center justify-between border-t border-amber-200 pt-2 mt-1 text-sm font-bold">
+                <span className="text-amber-900">Balance Due</span>
+                <span className={balanceDue <= 0 ? 'text-emerald-700' : 'text-amber-900'}>
                   {formatINR(Math.max(0, balanceDue), 0)}
                 </span>
               </div>
             </div>
 
             {status === 'INVOICED' && (
-              <div className="rounded-xl border border-[#DDE3EC] bg-[#FAFBFD] px-3.5 py-3 space-y-2">
+              <div className="glass-sub rounded-xl px-3.5 py-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <p className="text-xs font-semibold text-[#0E1A2B]">Record Payment</p>
-                  <p className="text-[11px] font-medium text-[#8A4D00]">
+                  <p className="text-xs font-semibold text-slate-900">Record Payment</p>
+                  <p className="text-[11px] font-medium text-amber-800">
                     Payment is not auto-confirmed in this MVP.
                   </p>
                 </div>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
-                    <IndianRupee className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#708096]" />
+                    <IndianRupee className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                     <input
                       type="text"
                       value={paymentInput}
                       onChange={(e) => setPaymentInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleRecordPayment()}
                       placeholder="Amount received…"
-                      className="w-full rounded-lg border border-[#D4DCE6] bg-white pl-7 pr-3 py-1.5 text-xs tabular-nums focus:border-[#0D7A49] focus:outline-none"
+                      className="w-full rounded-lg border border-slate-200/90 bg-white/85 pl-7 pr-3 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={handleRecordPayment}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#0D7A49] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#085A35]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
                   >
                     <Minus className="h-3 w-3" /> Record
                   </button>
@@ -418,7 +411,7 @@ export default function DealLifecyclePanel({
                         key={`${amt}-${idx}`}
                         type="button"
                         onClick={() => setPaymentInput(String(amt))}
-                        className="rounded-full border border-[#D4DCE6] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#0E1A2B] tabular-nums hover:bg-[#E8EDF3]"
+                        className="rounded-full border border-white/90 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-800 tabular-nums hover:bg-white"
                       >
                         {formatINR(amt, 0)}
                       </button>
@@ -431,9 +424,9 @@ export default function DealLifecyclePanel({
               <button
                 type="button"
                 onClick={handleInvoiceDownload}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4DCE6] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0E1A2B] hover:bg-[#F3F5F8]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/90 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white"
               >
-                <FileDown className="h-3.5 w-3.5 text-[#0A5C66]" />
+                <FileDown className="h-3.5 w-3.5 text-blue-600" />
                 Download Invoice PDF
               </button>
             </div>
@@ -441,7 +434,7 @@ export default function DealLifecyclePanel({
         )}
 
         {status === 'PAID' && (
-          <div className="rounded-xl border border-[#B4DFC9] bg-[#E8F7F0] px-4 py-3 text-xs font-bold text-[#085A35] tabular-nums">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-xs font-bold text-emerald-800 tabular-nums">
             ✓ Fully paid. Balance due: {formatINR(0, 0)}
           </div>
         )}

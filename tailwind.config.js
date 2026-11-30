@@ -20,23 +20,6 @@ module.exports = {
           'sans-serif',
         ],
       },
-      colors: {
-        desk: '#F3F5F8',
-        ink: {
-          DEFAULT: '#0E1A2B',
-          muted: '#4B5B70',
-          subtle: '#708096',
-        },
-        tealbrand: {
-          50: '#E6F3F4',
-          100: '#C5E4E7',
-          200: '#94CBD1',
-          600: '#0A5C66',
-          700: '#084A52',
-          800: '#06383E',
-          900: '#04282D',
-        },
-      },
     },
   },
   plugins: [],
