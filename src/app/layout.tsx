@@ -22,7 +22,10 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-screen text-slate-900 antialiased selection:bg-blue-200/70 selection:text-slate-900">
+      <body
+        suppressHydrationWarning
+        className="min-h-screen text-slate-900 antialiased selection:bg-blue-200/70 selection:text-slate-900"
+      >
         {children}
       </body>
     </html>
