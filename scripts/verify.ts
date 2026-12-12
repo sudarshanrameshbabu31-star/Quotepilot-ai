@@ -7,17 +7,31 @@
  * Run with:  npx tsx scripts/verify.ts
  */
 
-import { CATALOG, DEMO_COMPANY } from '../src/data/catalog';
-import { matchCustomers, SEED_CUSTOMERS } from '../src/data/customers';
+import { CATALOG, DEMO_COMPANY, findCatalogItem as findAnyCatalogItem } from '../src/data/catalog';
+import {
+  ALL_CUSTOMERS,
+  B2B_CUSTOMERS,
+  B2B_PAST_QUOTES,
+  matchCustomers,
+  SEED_CUSTOMERS,
+} from '../src/data/customers';
 import { parseCommandsWithFallback } from '../src/lib/fallbackParser';
-import { getStaleItemsInQuote } from '../src/lib/ledger';
+import {
+  computeAllDerivedDues,
+  computeDerivedCustomerDue,
+  getInitialLedgerEntries,
+  getStaleItemsInQuote,
+} from '../src/lib/ledger';
 import {
   evaluateQuote,
   formatINR,
   QuoteLineInput,
   round2,
 } from '../src/lib/marginEngine';
-import { computeBalanceDue, makeDeal } from '../src/lib/deal';
+import { computeBalanceDue, makeDeal, recordDealPayment } from '../src/lib/deal';
+import { getPaymentRequest } from '../src/lib/paymentState';
+import { buildOutboundPayload, buildQuoteSummaryText } from '../src/lib/channel';
+import { getUpsellSuggestions } from '../src/lib/upsell';
 
 const AS_OF_DATE = '2026-11-30';
 
@@ -302,6 +316,145 @@ kv('Breached 10% discount', `${breachedInc.trafficLight} (${breachedInc.marginPc
 kv('Safe Counter (Inclusive)', `${snappedIncAmt.trafficLight} (${snappedIncAmt.marginPct.toFixed(2)}%, max ${breachedInc.maxSafeDiscountPct.toFixed(2)}%)`);
 kv('Safe Counter (Exclusive)', `${snappedExcPct.trafficLight} (${snappedExcPct.marginPct.toFixed(2)}%, max ${evalExc20k.maxSafeDiscountPct.toFixed(2)}%)`);
 
+// ─── SCENARIO 7 (Round 3b): Dynamic QR, Zero Dues, Clone ABC + 4%, B2B 20% ───
+hr('SCENARIO 7 — Dynamic QR Matrix, Zero Dues, Clone ABC + 4%, B2B 20%');
+
+// (a) Status x Payments table for getPaymentRequest
+const b2cEval = evaluateQuote({ lines: [cctvLine], customer: cust1, quoteMode: 'B2C_FAST' });
+const baseB2cDeal = makeDeal({
+  customer: cust1,
+  quoteNumber: 'BQ-701',
+  quoteMode: 'B2C_FAST',
+  status: 'DRAFT',
+  lines: [cctvLine],
+  evaluatedLines: b2cEval.lines,
+  grandTotal: b2cEval.grandTotal, // 20,000
+  advance40: b2cEval.advance40,   // 8,000
+  taxableTotal: b2cEval.taxableTotal,
+  cgst: b2cEval.cgst,
+  sgst: b2cEval.sgst,
+  igst: b2cEval.igst,
+  totalGst: b2cEval.totalGst,
+  isIntraState: b2cEval.isIntraState,
+  balanceDue: b2cEval.grandTotal,
+});
+
+// 1. DRAFT -> showQr false
+const qrDraft = getPaymentRequest(baseB2cDeal);
+assert(qrDraft.showQr === false && qrDraft.qrAmount === 0, 'DRAFT must have showQr=false');
+
+// 2. QUOTED 0 paid -> showQr true, 8000
+const quotedDeal = { ...baseB2cDeal, status: 'QUOTED' as const };
+const qrQuoted = getPaymentRequest(quotedDeal);
+assert(qrQuoted.showQr === true && qrQuoted.qrAmount === 8000, `QUOTED 0 paid expected 8000, got ${qrQuoted.qrAmount}`);
+
+// 3. ACCEPTED partial advance (3000) -> showQr true, 5000
+const partialAdvRes = recordDealPayment({ ...quotedDeal, status: 'ACCEPTED' }, 3000, 'advance');
+assert(partialAdvRes.ok, 'Partial advance should succeed');
+if (!partialAdvRes.ok) throw new Error(partialAdvRes.error);
+const qrAccPartial = getPaymentRequest(partialAdvRes.deal);
+assert(qrAccPartial.showQr === true && qrAccPartial.qrAmount === 5000, `ACCEPTED partial expected 5000, got ${qrAccPartial.qrAmount}`);
+
+// 4. JOB full advance (5000 more = 8000) -> showQr false
+const fullAdvRes = recordDealPayment({ ...partialAdvRes.deal, status: 'JOB' }, 5000, 'advance');
+assert(fullAdvRes.ok, 'Remaining advance should succeed');
+if (!fullAdvRes.ok) throw new Error(fullAdvRes.error);
+const qrJobFullAdv = getPaymentRequest(fullAdvRes.deal);
+assert(qrJobFullAdv.showQr === false && qrJobFullAdv.qrAmount === 0, 'JOB with full advance must have showQr=false');
+
+// 5. INVOICED -> showQr true, balanceDue = 12000
+const invoicedDeal = { ...fullAdvRes.deal, status: 'INVOICED' as const, invoiceNumber: 'INV-2612-701' };
+const qrInvoiced = getPaymentRequest(invoicedDeal);
+assert(qrInvoiced.showQr === true && qrInvoiced.qrAmount === 12000, `INVOICED expected 12000, got ${qrInvoiced.qrAmount}`);
+
+// Reject overpayment > balanceDue
+const overpay = recordDealPayment(invoicedDeal, 12001, 'balance');
+assert(!overpay.ok, 'Overpayment > balanceDue must be rejected');
+
+// 6. Partial payment on INVOICED (5000) -> balanceDue 7000, then remaining 7000 -> auto PAID & showQr false
+const partialBalRes = recordDealPayment(invoicedDeal, 5000, 'balance');
+assert(partialBalRes.ok && partialBalRes.deal.status === 'INVOICED' && partialBalRes.deal.balanceDue === 7000, 'Partial balance should leave 7000 due');
+if (!partialBalRes.ok) throw new Error(partialBalRes.error);
+const fullBalRes = recordDealPayment(partialBalRes.deal, 7000, 'balance');
+assert(fullBalRes.ok && fullBalRes.deal.status === 'PAID' && fullBalRes.deal.balanceDue === 0, 'Full balance must auto-set status=PAID');
+if (!fullBalRes.ok) throw new Error(fullBalRes.error);
+const qrPaid = getPaymentRequest(fullBalRes.deal);
+assert(qrPaid.showQr === false && qrPaid.qrAmount === 0, 'PAID must have showQr=false');
+const paidWaText = buildQuoteSummaryText(fullBalRes.deal);
+const paidOutbound = buildOutboundPayload(fullBalRes.deal);
+assert(!paidWaText.includes('upi://') && !paidWaText.includes('solartech@okicici'), 'PAID WhatsApp text must have no UPI');
+assert(paidOutbound.showQr === false && paidOutbound.upiUri === '', 'PAID outbound payload must have showQr=false');
+
+// 7. B2B -> showQr always false, no UPI in WhatsApp/outbound
+const abcCust = B2B_CUSTOMERS[0];
+const dg250 = findAnyCatalogItem('DG-250')!;
+const b2bLine: QuoteLineInput = {
+  id: 'b2b-1',
+  sku: dg250.sku,
+  qty: 1,
+  materialCost: dg250.materialCost,
+  labourCost: 0,
+  otherCost: 0,
+  sellPrice: dg250.sellPrice,
+};
+const b2bEval = evaluateQuote({ lines: [b2bLine], customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false });
+const b2bDeal = makeDeal({
+  customer: abcCust,
+  quoteNumber: 'BQ-B2B-1',
+  quoteMode: 'B2B_PROJECT',
+  status: 'INVOICED',
+  taxInclusive: false,
+  lines: [b2bLine],
+  evaluatedLines: b2bEval.lines,
+  grandTotal: b2bEval.grandTotal,
+  advance40: b2bEval.advance40,
+  taxableTotal: b2bEval.taxableTotal,
+  balanceDue: b2bEval.grandTotal,
+});
+const qrB2b = getPaymentRequest(b2bDeal);
+const b2bWaText = buildQuoteSummaryText(b2bDeal);
+const b2bOutbound = buildOutboundPayload(b2bDeal);
+assert(qrB2b.showQr === false && qrB2b.qrAmount === 0, 'B2B must always have showQr=false');
+assert(!b2bWaText.includes('upi://') && !b2bWaText.includes('solartech@okicici') && b2bOutbound.upiUri === '', 'B2B WhatsApp/outbound must have no UPI');
+
+// (b) Zero dues on seed, derived dues on INVOICED partial payment
+assert(getInitialLedgerEntries().length === 0, 'Initial ledger entries must be empty');
+assert(ALL_CUSTOMERS.every((c) => c.udhaar === 0), 'All seeded customers must start at 0 udhaar');
+const zeroDues = computeAllDerivedDues([], ALL_CUSTOMERS);
+assert(zeroDues.every((d) => d.balance === 0), 'Derived dues with no deals must be 0');
+const derivedAfterPartial = computeDerivedCustomerDue(cust1.id, [partialBalRes.deal, fullBalRes.deal]);
+assert(derivedAfterPartial === 7000, `Derived due after partial invoice expected 7000, got ${derivedAfterPartial}`);
+
+// (c) Clone ABC + 4% -> AMBER, Safe Counter -> 12.00% GREEN + Upsell
+const cloneParsed = parseCommandsWithFallback('Clone ABC Textiles 250 kVA quote with 4% discount');
+assert(cloneParsed.commands.some((c) => c.type === 'clone_quote'), 'clone_quote command parsed');
+const cloneDiscCmd = cloneParsed.commands.find((c) => c.type === 'apply_discount');
+assert(cloneDiscCmd?.requested_discount_pct === 4 && cloneDiscCmd?.what_if === true, 'clone_quote + 4% must emit what_if=true');
+
+const qAbc101 = B2B_PAST_QUOTES[0];
+const qAbcLines: QuoteLineInput[] = qAbc101.lines.map((l, i) => ({ id: `cl-${i}`, ...l }));
+const upsellsAbc = getUpsellSuggestions(qAbcLines);
+assert(upsellsAbc.some((u) => u.missingSku === 'AMF-01'), 'DG-250 without AMF-01 must suggest AMF-01 upsell');
+
+const cloneBaseEval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false });
+assert(Math.abs(cloneBaseEval.marginPct - 15.5) <= 0.01, `Q-ABC-101 base margin expected 15.50%, got ${cloneBaseEval.marginPct}`);
+
+const clone4Eval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, discountPct: 4 });
+assert(clone4Eval.trafficLight === 'AMBER' && clone4Eval.isFloorBreached, `Clone ABC + 4% expected AMBER, got ${clone4Eval.trafficLight}`);
+
+const cloneSafeEval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, discountAmount: clone4Eval.maxSafeDiscountAmount });
+assert(cloneSafeEval.trafficLight === 'GREEN' && Math.abs(cloneSafeEval.marginPct - 12.0) <= 0.01, `Clone Safe Counter expected 12.00% GREEN, got ${cloneSafeEval.marginPct}`);
+
+// (d) B2B 20% margin override math
+const b2bOverride20Eval = evaluateQuote({ lines: [b2bLine], customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, b2bMarginOverride20: true });
+assert(b2bOverride20Eval.taxableTotal === round2(b2bOverride20Eval.totalCost * 1.2), 'B2B 20% override taxable must equal cost * 1.20');
+assert(Math.abs(b2bOverride20Eval.marginPct - 20.0) <= 0.01, `B2B 20% override marginPct expected 20.00%, got ${b2bOverride20Eval.marginPct}`);
+
+kv('QR Matrix (DRAFT/QUOTED/ACC/JOB/INV/PAID/B2B)', 'ALL 7 PASSED');
+kv('Zero Dues -> Partial Invoice Due', `${zeroDues[0].balance} -> ${derivedAfterPartial}`);
+kv('Clone ABC + 4% -> Safe Counter', `${clone4Eval.trafficLight} (${clone4Eval.marginPct}%) -> ${cloneSafeEval.trafficLight} (${cloneSafeEval.marginPct}%)`);
+kv('B2B 20% Margin Override', `${formatINR(b2bOverride20Eval.taxableTotal, 0)} (${b2bOverride20Eval.marginPct.toFixed(2)}%)`);
+
 console.log('\n' + '═'.repeat(64));
-console.log('  ✓ All 6 scenarios + A6 assertions passed. Demo values only — verify with CA.');
+console.log('  ✓ All 7 scenarios + Round 3b assertions passed. Demo values only — verify with CA.');
 console.log('═'.repeat(64) + '\n');

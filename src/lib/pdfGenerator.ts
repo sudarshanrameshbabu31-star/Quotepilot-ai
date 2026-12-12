@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
-import { DEMO_COMPANY } from '@/data/catalog';
+import { getSellerForMode } from '@/data/catalog';
 import { CustomerProfile, formatCustomerLabel } from '@/data/customers';
 import { QuoteEvaluation } from './marginEngine';
-import { Deal } from './deal';
+import { PaymentRequestState } from './paymentState';
 
 function pdfCurrency(amount: number): string {
   return `Rs. ${amount.toLocaleString('en-IN', {
@@ -11,12 +11,27 @@ function pdfCurrency(amount: number): string {
   })}`;
 }
 
+function addB2BWatermark(doc: jsPDF) {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  doc.saveGraphicsState();
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(34);
+  doc.setTextColor(226, 232, 240);
+  doc.text('ESTIMATE - NOT A TAX INVOICE', pageWidth / 2, pageHeight / 2, {
+    align: 'center',
+    angle: 35,
+  });
+  doc.restoreGraphicsState();
+}
+
 function buildPdfDoc(params: {
   title: string;
   docNumber: string;
   customer: CustomerProfile;
   evaluation: QuoteEvaluation;
   qrDataUrl?: string;
+  paymentRequest?: PaymentRequestState;
   // Invoice extras
   invoiceExtras?: {
     advanceReceived: number;
@@ -25,9 +40,24 @@ function buildPdfDoc(params: {
     variations?: { description: string; amount: number }[];
   };
 }): jsPDF {
-  const { title, docNumber, customer, evaluation, qrDataUrl, invoiceExtras } = params;
+  const {
+    title,
+    docNumber,
+    customer,
+    evaluation,
+    qrDataUrl,
+    paymentRequest,
+    invoiceExtras,
+  } = params;
+  const isB2B = evaluation.quoteMode === 'B2B_PROJECT';
+  const seller = getSellerForMode(evaluation.quoteMode);
+  const effectiveShowQr = !isB2B && (paymentRequest ? paymentRequest.showQr : Boolean(qrDataUrl));
+
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
+  if (isB2B) {
+    addB2BWatermark(doc);
+  }
   let y = 44;
 
   // Minimalist vector Bill-Book logo mark
@@ -63,19 +93,19 @@ function buildPdfDoc(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(15, 23, 42);
-  doc.text(`${DEMO_COMPANY.name} (DEMO)`, 40, y);
+  doc.text(`${seller.name} (DEMO)`, 40, y);
   doc.text('Billed To:', pageWidth / 2 + 15, y);
 
   y += 14;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(51, 65, 85);
-  doc.text(`Proprietor: ${DEMO_COMPANY.proprietor} | ${DEMO_COMPANY.address}`, 40, y);
+  doc.text(`Proprietor: ${seller.proprietor} | ${seller.address}`, 40, y);
   doc.text(formatCustomerLabel(customer), pageWidth / 2 + 15, y);
 
   y += 13;
   doc.text(
-    `Demo GSTIN: ${DEMO_COMPANY.gstin} (State ${DEMO_COMPANY.stateCode})`,
+    `Demo GSTIN: ${seller.gstin} (State ${seller.stateCode})`,
     40,
     y
   );
@@ -87,7 +117,7 @@ function buildPdfDoc(params: {
 
   y += 13;
   doc.text(
-    `Phone: ${DEMO_COMPANY.phone} | Email: ${DEMO_COMPANY.email}`,
+    `Phone: ${seller.phone} | Email: ${seller.email}`,
     40,
     y
   );
@@ -95,8 +125,10 @@ function buildPdfDoc(params: {
     doc.text(`Customer GSTIN (Demo): ${customer.gstin}`, pageWidth / 2 + 15, y);
   }
 
-  y += 13;
-  doc.text(`Demo UPI VPA: ${DEMO_COMPANY.upiVpa}`, 40, y);
+  if (!isB2B && seller.upiVpa && effectiveShowQr) {
+    y += 13;
+    doc.text(`Demo UPI VPA: ${seller.upiVpa}`, 40, y);
+  }
 
   y += 22;
 
@@ -288,34 +320,45 @@ function buildPdfDoc(params: {
     y += 26;
   }
 
-  // UPI advance row (quote only)
-  if (!invoiceExtras) {
-    doc.setFillColor(236, 253, 245);
-    doc.rect(totalsX - 8, y - 12, pageWidth - 40 - (totalsX - 8), 22, 'F');
-    doc.setTextColor(6, 95, 70);
-    doc.setFontSize(10);
-    doc.text('40% Advance via UPI:', totalsX, y + 2);
-    doc.text(`Rs. ${evaluation.advance40.toLocaleString('en-IN')}.00`, valX, y + 2, {
-      align: 'right',
-    });
-    y += 24;
+  // Payment / UPI row (B2C only; never in B2B)
+  if (!invoiceExtras && !isB2B) {
+    if (effectiveShowQr) {
+      const qrAmt = paymentRequest ? paymentRequest.qrAmount : evaluation.advance40;
+      const qrLbl = paymentRequest ? paymentRequest.label : '40% Advance via UPI';
+      doc.setFillColor(236, 253, 245);
+      doc.rect(totalsX - 8, y - 12, pageWidth - 40 - (totalsX - 8), 22, 'F');
+      doc.setTextColor(6, 95, 70);
+      doc.setFontSize(10);
+      doc.text(`${qrLbl}:`, totalsX, y + 2);
+      doc.text(pdfCurrency(qrAmt), valX, y + 2, {
+        align: 'right',
+      });
+      y += 24;
+    } else if (paymentRequest?.receiptSummary || paymentRequest?.label) {
+      doc.setFillColor(241, 245, 249);
+      doc.rect(totalsX - 8, y - 12, pageWidth - 40 - (totalsX - 8), 22, 'F');
+      doc.setTextColor(30, 41, 59);
+      doc.setFontSize(9);
+      doc.text(paymentRequest.receiptSummary ?? paymentRequest.label, totalsX, y + 2);
+      y += 24;
+    }
   }
 
   // Work Schedule & Payment Terms
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
-  doc.text(`Work Schedule: ${DEMO_COMPANY.workSchedule}`, 40, Math.max(y + 18, 690));
-  doc.text(`Payment Terms: ${DEMO_COMPANY.paymentTerms}`, 40, Math.max(y + 30, 702));
+  doc.text(`Work Schedule: ${seller.workSchedule}`, 40, Math.max(y + 18, 690));
+  doc.text(`Payment Terms: ${seller.paymentTerms}`, 40, Math.max(y + 30, 702));
 
-  if (qrDataUrl) {
+  if (effectiveShowQr && qrDataUrl) {
     try {
       doc.addImage(qrDataUrl, 'PNG', 40, y - 55, 86, 86);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(71, 85, 105);
-      doc.text('Scan for 40% UPI Advance (Demo)', 40, y + 40);
-      doc.text(`Demo VPA: ${DEMO_COMPANY.upiVpa}`, 40, y + 50);
+      doc.text(paymentRequest?.label ?? 'Scan for UPI Payment (Demo)', 40, y + 40);
+      doc.text(`Demo VPA: ${seller.upiVpa}`, 40, y + 50);
     } catch {
       // Skip QR if invalid
     }
@@ -328,34 +371,93 @@ function buildPdfDoc(params: {
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    '* Demo values. Verify with your CA. Demo rules — real place-of-supply rules vary.',
+    '* Demo values. Verify HSN/GST with your CA. Demo rules — real place-of-supply rules vary.',
     40,
     footerY
   );
   doc.text(
     invoiceExtras
       ? 'TAX INVOICE (demo data) — real GST invoices require a licensed accounting system.'
+      : isB2B
+      ? 'ESTIMATE - NOT A TAX INVOICE. Commercial BOQ only.'
       : 'This document is a commercial quotation only and is NOT a GST tax invoice.',
     40,
     footerY + 11
   );
 
+  // B2B Multi-section BOQ Pages (Pages 2 & 3)
+  if (isB2B) {
+    doc.addPage();
+    addB2BWatermark(doc);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Section B: Scope of Supply & Technical Specifications', 40, 56);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(51, 65, 85);
+    const techLines = [
+      `1. Project Reference: ${docNumber} — ${customer.name} (${customer.area})`,
+      '2. Equipment Compliance: CPCB-IV+ / IS/IEC norms as applicable to listed DG sets and panels.',
+      '3. Acoustic Enclosure: Weather-proof, powder-coated canopy with residential silencer.',
+      '4. Control & Protection: AMF / MCCB / earth-fault protection (where AMF-01 is included in BOQ).',
+      '5. Site Pre-requisites (Buyer Scope): PCC foundation, earthing pits, fuel tank piping, and statutory CEIG approvals.',
+      '6. Testing & Inspection: Factory pre-dispatch inspection; site load-bank testing on commissioning.',
+    ];
+    let py = 86;
+    for (const line of techLines) {
+      const w = doc.splitTextToSize(line, pageWidth - 80);
+      doc.text(w, 40, py);
+      py += w.length * 14 + 8;
+    }
+
+    doc.addPage();
+    addB2BWatermark(doc);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Section C: Commercial Terms, Warranty & Exclusions', 40, 56);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(51, 65, 85);
+    const commLines = [
+      `1. Seller: ${seller.name} (GSTIN: ${seller.gstin})`,
+      `2. Validity: 15 days from estimate date. Prices subject to OEM copper/steel indexation.`,
+      `3. Delivery Schedule: ${seller.workSchedule}.`,
+      `4. Payment Terms: ${seller.paymentTerms}.`,
+      '5. Warranty: 24 months or 2,000 running hours from commissioning, whichever is earlier.',
+      '6. Exclusions: Civil foundation, crane unloading at site, HSD diesel for testing, and statutory fees.',
+      '7. Disclaimer: ESTIMATE - NOT A TAX INVOICE. Verify HSN/GST with your CA.',
+    ];
+    py = 86;
+    for (const line of commLines) {
+      const w = doc.splitTextToSize(line, pageWidth - 80);
+      doc.text(w, 40, py);
+      py += w.length * 14 + 8;
+    }
+  }
+
   return doc;
 }
 
-/** Quotation PDF — titled "QUOTATION (demo data — not a tax invoice)" */
+/** Quotation PDF — titled "QUOTATION (demo data — not a tax invoice)" or B2B BOQ Estimate */
 export function generateQuotationPdf(params: {
   quoteNumber: string;
   customer: CustomerProfile;
   evaluation: QuoteEvaluation;
   qrDataUrl?: string;
+  paymentRequest?: PaymentRequestState;
 }): void {
+  const isB2B = params.evaluation.quoteMode === 'B2B_PROJECT';
   const doc = buildPdfDoc({
-    title: 'QUOTATION (demo data — not a tax invoice)',
+    title: isB2B
+      ? 'COMMERCIAL BOQ ESTIMATE (NOT A TAX INVOICE)'
+      : 'QUOTATION (demo data — not a tax invoice)',
     docNumber: params.quoteNumber,
     customer: params.customer,
     evaluation: params.evaluation,
-    qrDataUrl: params.qrDataUrl,
+    qrDataUrl: isB2B ? undefined : params.qrDataUrl,
+    paymentRequest: params.paymentRequest,
   });
   doc.save(`${params.quoteNumber}.pdf`);
 }
@@ -366,13 +468,18 @@ export function generateQuotationPdfDataUrl(params: {
   customer: CustomerProfile;
   evaluation: QuoteEvaluation;
   qrDataUrl?: string;
+  paymentRequest?: PaymentRequestState;
 }): string {
+  const isB2B = params.evaluation.quoteMode === 'B2B_PROJECT';
   const doc = buildPdfDoc({
-    title: 'QUOTATION (demo data — not a tax invoice)',
+    title: isB2B
+      ? 'COMMERCIAL BOQ ESTIMATE (NOT A TAX INVOICE)'
+      : 'QUOTATION (demo data — not a tax invoice)',
     docNumber: params.quoteNumber,
     customer: params.customer,
     evaluation: params.evaluation,
-    qrDataUrl: params.qrDataUrl,
+    qrDataUrl: isB2B ? undefined : params.qrDataUrl,
+    paymentRequest: params.paymentRequest,
   });
   return doc.output('datauristring');
 }
@@ -387,6 +494,7 @@ export function generateInvoicePdf(params: {
   balanceDue: number;
   variations?: { description: string; amount: number }[];
   qrDataUrl?: string;
+  paymentRequest?: PaymentRequestState;
 }): void {
   const doc = buildPdfDoc({
     title: 'TAX INVOICE (demo data)',
@@ -394,6 +502,7 @@ export function generateInvoicePdf(params: {
     customer: params.customer,
     evaluation: params.evaluation,
     qrDataUrl: params.qrDataUrl,
+    paymentRequest: params.paymentRequest,
     invoiceExtras: {
       advanceReceived: params.advanceReceived,
       variationTotal: params.variationTotal,

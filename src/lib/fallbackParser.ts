@@ -1,5 +1,5 @@
-import { CATALOG } from '@/data/catalog';
-import { SEED_CUSTOMERS } from '@/data/customers';
+import { ALL_CATALOG_ITEMS } from '@/data/catalog';
+import { ALL_CUSTOMERS } from '@/data/customers';
 import { ParsedCommand, ParsedSpeechResult } from './marginEngine';
 
 export interface AnalyzeContext {
@@ -165,14 +165,14 @@ function extractCustomerQuery(text: string): string | undefined {
   }
 
   const lower = text.toLowerCase();
-  for (const c of SEED_CUSTOMERS) {
+  for (const c of ALL_CUSTOMERS) {
     for (const alias of c.aliases ?? []) {
       if (lower.includes(alias.toLowerCase())) {
         return alias;
       }
     }
   }
-  for (const c of SEED_CUSTOMERS) {
+  for (const c of ALL_CUSTOMERS) {
     if (lower.includes(c.name.toLowerCase())) {
       return c.name;
     }
@@ -257,8 +257,26 @@ export function parseCommandsWithFallback(
     }
   }
 
-  // 4. Customer / create_quote (EN + Tamil கொட்டேஷன் + Hindi कोटेशन)
+  // 4. Clone quote vs Customer / create_quote (EN + Tamil கொட்டேஷன் + Hindi कोटेशन)
   const customerQuery = extractCustomerQuery(clean);
+  const isCloneQuote = /\bclone\b/i.test(lower);
+
+  if (isCloneQuote) {
+    commands.push({
+      type: 'clone_quote',
+      customerQuery: customerQuery ?? clean,
+    });
+    const cloneDiscPct = clean.match(/(\d+(?:\.\d+)?)\s*%\s*(?:discount|off)?/i);
+    if (cloneDiscPct) {
+      commands.push({
+        type: 'apply_discount',
+        requested_discount_pct: parseFloat(cloneDiscPct[1]),
+        what_if: true,
+      });
+    }
+    return { commands, detectedLanguage, confidence: 0.92 };
+  }
+
   const hasQuoteTrigger =
     /\bquote\s+(?:for|to)\b/i.test(lower) ||
     /\bnew\s+quote\b/i.test(lower) ||
@@ -299,7 +317,7 @@ export function parseCommandsWithFallback(
 
   // 7. Extract catalog items (longest alias first; supports ASCII & Tamil/Hindi)
   const aliasPairs: { alias: string; sku: string }[] = [];
-  for (const item of CATALOG) {
+  for (const item of ALL_CATALOG_ITEMS) {
     for (const alias of item.aliases) {
       aliasPairs.push({ alias: alias.toLowerCase(), sku: item.sku });
     }

@@ -3,11 +3,14 @@ import {
   CatalogItem,
   DEMO_COMPANY,
   findCatalogItem,
+  getSellerForMode,
+  QuoteMode,
 } from '@/data/catalog';
 import { CustomerProfile } from '@/data/customers';
 
 export type CommandType =
   | 'create_quote'
+  | 'clone_quote'
   | 'add_item'
   | 'remove_item'
   | 'change_qty'
@@ -107,6 +110,8 @@ export interface QuoteEvaluation {
   totalLines: number;
   hasMissingCosts: boolean;
   taxInclusive: boolean;
+  quoteMode: QuoteMode;
+  b2bMarginOverride20: boolean;
   totalCost: number; // includes counted line costs + extraExpenses
   extraExpenses: number;
   floor: number; // cost * (1 + minMarginFloorPct / 100)
@@ -184,10 +189,16 @@ export function resolveCustomerStateCode(customer: CustomerProfile): string {
   return '99';
 }
 
-export function buildUpiUri(amount: number, note: string): string {
+export function buildUpiUri(
+  amount: number,
+  note: string,
+  vpa: string = DEMO_COMPANY.upiVpa,
+  payeeName: string = DEMO_COMPANY.upiName
+): string {
+  if (!vpa) return '';
   const params = new URLSearchParams({
-    pa: DEMO_COMPANY.upiVpa,
-    pn: DEMO_COMPANY.upiName,
+    pa: vpa,
+    pn: payeeName,
     am: Math.max(0, amount).toFixed(2),
     cu: 'INR',
     tn: note,
@@ -241,6 +252,8 @@ export function evaluateQuote(params: {
   customer: CustomerProfile;
   extraExpenses?: number;
   taxInclusive?: boolean;
+  quoteMode?: QuoteMode;
+  b2bMarginOverride20?: boolean;
   minMarginFloorPct?: number;
   discountPct?: number | null;
   discountAmount?: number | null;
@@ -249,15 +262,18 @@ export function evaluateQuote(params: {
   catalogLookup?: (sku: string) => CatalogItem | undefined;
 }): QuoteEvaluation {
   const lookup = params.catalogLookup ?? findCatalogItem;
-  const taxInclusive = params.taxInclusive ?? true;
+  const quoteMode: QuoteMode = params.quoteMode ?? 'B2C_FAST';
+  const seller = getSellerForMode(quoteMode);
+  const b2bMarginOverride20 = quoteMode === 'B2B_PROJECT' && Boolean(params.b2bMarginOverride20);
+  const taxInclusive = params.taxInclusive ?? (quoteMode === 'B2C_FAST');
   const minMarginFloorPct =
     params.minMarginFloorPct !== undefined && Number.isFinite(params.minMarginFloorPct)
       ? Math.max(0, params.minMarginFloorPct)
-      : 12;
+      : seller.minMarginFloorPct;
   const minMarginPct = minMarginFloorPct / 100;
 
   const customerStateCode = resolveCustomerStateCode(params.customer);
-  const isIntraState = customerStateCode === DEMO_COMPANY.stateCode;
+  const isIntraState = customerStateCode === seller.stateCode;
 
   const gstRuleBadge = params.customer.gstin
     ? `Customer GSTIN ${customerStateCode}... -> ${
@@ -285,6 +301,8 @@ export function evaluateQuote(params: {
       totalLines: 0,
       hasMissingCosts: false,
       taxInclusive,
+      quoteMode,
+      b2bMarginOverride20,
       totalCost: extraExpenses,
       extraExpenses,
       floor: emptyFloor,
@@ -319,7 +337,15 @@ export function evaluateQuote(params: {
       advance40: 0,
       counterOfferPreGst: 0,
       counterOfferWithGst: 0,
-      upiUri: buildUpiUri(0, `Quote Advance - ${params.customer.name}`),
+      upiUri:
+        quoteMode === 'B2B_PROJECT'
+          ? ''
+          : buildUpiUri(
+              0,
+              `Quote Advance - ${params.customer.name}`,
+              seller.upiVpa,
+              seller.upiName
+            ),
     };
   }
 
@@ -333,26 +359,6 @@ export function evaluateQuote(params: {
   const firstPass = validPairs.map(({ input, item }) => {
     const qty = Math.max(1, Math.round(input.qty));
     const unitSell = Math.max(0, input.sellPrice);
-    const rawLineInputTotal = round2(unitSell * qty);
-    const blendedRate = item.solarTurnkey ? 0.089 : item.gstPct / 100;
-
-    let rawTaxable = 0;
-    let rawGst = 0;
-    let rawTotal = 0;
-
-    if (taxInclusive) {
-      rawTotal = rawLineInputTotal;
-      rawTaxable = round2(rawTotal / (1 + blendedRate));
-      rawGst = round2(rawTotal - rawTaxable);
-    } else {
-      rawTaxable = rawLineInputTotal;
-      rawGst = computeLineGst(rawTaxable, item).gst;
-      rawTotal = round2(rawTaxable + rawGst);
-    }
-
-    rawTaxableTotal += rawTaxable;
-    rawTotalGst += rawGst;
-    rawGrandTotal += rawTotal;
 
     const costCounted =
       input.materialCost !== null && Number.isFinite(input.materialCost);
@@ -369,6 +375,31 @@ export function evaluateQuote(params: {
     if (costCounted) {
       totalCost += lineCost;
     }
+
+    const rawLineInputTotal = round2(unitSell * qty);
+    const blendedRate = item.solarTurnkey ? 0.089 : item.gstPct / 100;
+
+    let rawTaxable = 0;
+    let rawGst = 0;
+    let rawTotal = 0;
+
+    if (b2bMarginOverride20 && costCounted) {
+      rawTaxable = round2(lineCost * 1.2);
+      rawGst = computeLineGst(rawTaxable, item).gst;
+      rawTotal = round2(rawTaxable + rawGst);
+    } else if (taxInclusive) {
+      rawTotal = rawLineInputTotal;
+      rawTaxable = round2(rawTotal / (1 + blendedRate));
+      rawGst = round2(rawTotal - rawTaxable);
+    } else {
+      rawTaxable = rawLineInputTotal;
+      rawGst = computeLineGst(rawTaxable, item).gst;
+      rawTotal = round2(rawTaxable + rawGst);
+    }
+
+    rawTaxableTotal += rawTaxable;
+    rawTotalGst += rawGst;
+    rawGrandTotal += rawTotal;
 
     return {
       input,
@@ -452,7 +483,7 @@ export function evaluateQuote(params: {
       let lineTotal = 0;
       let solarSplit: SolarTurnkeySplit | undefined;
 
-      if (taxInclusive && !hasFinalOverride) {
+      if (taxInclusive && !hasFinalOverride && !b2bMarginOverride20) {
         lineTotal = round2(rawTotal * scaleFactor);
         lineTaxable = round2(lineTotal / (1 + blendedRate));
         lineGst = round2(lineTotal - lineTaxable);
@@ -607,6 +638,8 @@ export function evaluateQuote(params: {
     totalLines: evaluatedLines.length,
     hasMissingCosts: countedLines < evaluatedLines.length,
     taxInclusive,
+    quoteMode,
+    b2bMarginOverride20,
     totalCost,
     extraExpenses,
     floor: weightedFloor,
@@ -642,9 +675,14 @@ export function evaluateQuote(params: {
     counterOfferPreGst,
     counterOfferWithGst,
     marginCheckAdvisory,
-    upiUri: buildUpiUri(
-      advance40,
-      `40pct advance - ${params.customer.name} (${params.customer.area})`
-    ),
+    upiUri:
+      quoteMode === 'B2B_PROJECT'
+        ? ''
+        : buildUpiUri(
+            advance40,
+            `40pct advance - ${params.customer.name} (${params.customer.area})`,
+            seller.upiVpa,
+            seller.upiName
+          ),
   };
 }

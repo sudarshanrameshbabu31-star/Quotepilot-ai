@@ -15,20 +15,34 @@ import {
   Calculator,
   Send,
 } from 'lucide-react';
-import { CATALOG, CATALOG_NOTICE, DEMO_COMPANY, TRADE_LABELS } from '@/data/catalog';
+import {
+  CATALOG_NOTICE,
+  findCatalogItem,
+  getCatalogForMode,
+  getSellerForMode,
+  QuoteMode,
+  TRADE_LABELS,
+} from '@/data/catalog';
 import {
   CustomerProfile,
   formatCustomerLabel,
-  SEED_CUSTOMERS,
+  getCustomersForMode,
 } from '@/data/customers';
 import {
   formatINR,
   QuoteEvaluation,
   QuoteLineInput,
 } from '@/lib/marginEngine';
+import { PaymentRequestState } from '@/lib/paymentState';
+import { getUpsellSuggestions } from '@/lib/upsell';
 import { generateQuotationPdf } from '@/lib/pdfGenerator';
 
 interface QuoteWorkspaceProps {
+  quoteMode: QuoteMode;
+  onSwitchQuoteMode: (mode: QuoteMode) => void;
+  b2bMarginOverride20: boolean;
+  onToggleB2bMarginOverride20: (val: boolean) => void;
+  paymentRequest?: PaymentRequestState;
   customer: CustomerProfile;
   onSelectCustomer: (customerId: string) => void;
   pendingUdhaar: number;
@@ -54,6 +68,11 @@ interface QuoteWorkspaceProps {
 }
 
 export default function QuoteWorkspace({
+  quoteMode,
+  onSwitchQuoteMode,
+  b2bMarginOverride20,
+  onToggleB2bMarginOverride20,
+  paymentRequest,
   customer,
   onSelectCustomer,
   pendingUdhaar,
@@ -77,20 +96,32 @@ export default function QuoteWorkspace({
   onQuoteSaved,
   onLoadQuickDemo,
 }: QuoteWorkspaceProps) {
-  const [selectedSku, setSelectedSku] = useState(CATALOG[0].sku);
+  const modeCatalog = getCatalogForMode(quoteMode);
+  const modeCustomers = getCustomersForMode(quoteMode);
+  const seller = getSellerForMode(quoteMode);
+  const isB2B = quoteMode === 'B2B_PROJECT';
+  const upsells = getUpsellSuggestions(lines);
+
+  const [selectedSku, setSelectedSku] = useState(modeCatalog[0].sku);
   const [finalPriceDraft, setFinalPriceDraft] = useState('');
   const [discountDraft, setDiscountDraft] = useState('');
   const [discountMode, setDiscountMode] = useState<'pct' | 'amt'>('pct');
   const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
+    setSelectedSku(getCatalogForMode(quoteMode)[0].sku);
+  }, [quoteMode]);
+
+  const showQr = Boolean(!isB2B && paymentRequest?.showQr && paymentRequest.upiUri);
+
+  useEffect(() => {
     let active = true;
-    if (evaluation.lines.length === 0 || evaluation.advance40 <= 0) {
+    if (!showQr || !paymentRequest?.upiUri) {
       setQrDataUrl('');
       onQrDataUrl?.('');
       return;
     }
-    QRCode.toDataURL(evaluation.upiUri, { width: 140, margin: 1 })
+    QRCode.toDataURL(paymentRequest.upiUri, { width: 140, margin: 1 })
       .then((url) => {
         if (active) {
           setQrDataUrl(url);
@@ -106,10 +137,10 @@ export default function QuoteWorkspace({
     return () => {
       active = false;
     };
-  }, [evaluation.upiUri, evaluation.lines.length, evaluation.advance40, onQrDataUrl]);
+  }, [showQr, paymentRequest?.upiUri, onQrDataUrl]);
 
-  const handleAddCatalogItem = () => {
-    const item = CATALOG.find((c) => c.sku === selectedSku);
+  const handleAddSku = (skuToAdd: string, defaultQty = 1) => {
+    const item = findCatalogItem(skuToAdd);
     if (!item) return;
     onUpdateLines([
       ...lines,
@@ -117,7 +148,7 @@ export default function QuoteWorkspace({
         id: `ln-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         sku: item.sku,
         name: item.name,
-        qty: 1,
+        qty: item.displayDashQty ? 1 : defaultQty,
         unit: item.unit,
         materialCost: item.materialCost,
         labourCost: item.labourCost,
@@ -125,6 +156,10 @@ export default function QuoteWorkspace({
         sellPrice: item.sellPrice,
       },
     ]);
+  };
+
+  const handleAddCatalogItem = () => {
+    handleAddSku(selectedSku, 1);
   };
 
   const updateLineField = (
@@ -161,9 +196,20 @@ export default function QuoteWorkspace({
       ? `CGST: Rs.${evaluation.cgst.toFixed(2)} | SGST: Rs.${evaluation.sgst.toFixed(2)}`
       : `IGST: Rs.${evaluation.igst.toFixed(2)}`;
 
+    const paymentRows: string[] = [];
+    if (!isB2B && paymentRequest) {
+      if (paymentRequest.showQr) {
+        paymentRows.push(`${paymentRequest.label} (UPI ${seller.upiVpa}): Rs.${paymentRequest.qrAmount.toFixed(2)}`);
+      } else if (paymentRequest.receiptSummary) {
+        paymentRows.push(paymentRequest.receiptSummary);
+      } else {
+        paymentRows.push(paymentRequest.label);
+      }
+    }
+
     const msg = [
       `Namaste ${customer.name},`,
-      `Quotation ${quoteNumber} from ${DEMO_COMPANY.name} (Prop: ${DEMO_COMPANY.proprietor}) [Demo]:`,
+      `${isB2B ? 'Commercial BOQ Estimate' : 'Quotation'} ${quoteNumber} from ${seller.name} (Prop: ${seller.proprietor}) [Demo]:`,
       ...summaryLines,
       `Taxable: Rs.${evaluation.taxableTotal.toFixed(2)}`,
       taxText,
@@ -171,10 +217,10 @@ export default function QuoteWorkspace({
         ? [`Round-off: Rs.${evaluation.roundOff.toFixed(2)}`]
         : []),
       `Grand Total: Rs.${evaluation.grandTotal.toFixed(2)}`,
-      `40% Advance (UPI ${DEMO_COMPANY.upiVpa}): Rs.${evaluation.advance40}`,
-      `Work Schedule: ${DEMO_COMPANY.workSchedule}`,
-      `Payment Terms: ${DEMO_COMPANY.paymentTerms}`,
-      `Note: Commercial quote only, not a tax invoice.`,
+      ...paymentRows,
+      `Work Schedule: ${seller.workSchedule}`,
+      `Payment Terms: ${seller.paymentTerms}`,
+      `Note: ${isB2B ? 'ESTIMATE - NOT A TAX INVOICE.' : 'Commercial quote only, not a tax invoice.'} Verify HSN/GST with your CA.`,
     ].join('\n');
 
     const phone = (customer.phone ?? '').replace(/\D/g, '');
@@ -187,18 +233,53 @@ export default function QuoteWorkspace({
 
   return (
     <div className="space-y-4">
-      {/* Customer & Smart GST Profile Strip */}
+      {/* Two-Mode Quote Toggle + Seller Strip */}
       <section className="glass-panel rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/70">
-          <div>
-            <h3 className="text-[14px] font-bold text-slate-900">
-              Customer &amp; Smart GST
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              Demo rules. Real place-of-supply rules vary.
-            </p>
-          </div>
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Quote mode"
+              className="inline-flex rounded-xl border border-white/90 bg-white/75 p-0.5 text-xs font-bold"
+            >
+              <button
+                type="button"
+                onClick={() => onSwitchQuoteMode('B2C_FAST')}
+                className={`rounded-lg px-3 py-1.5 transition ${
+                  !isB2B ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                B2C / Retail (Fast)
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchQuoteMode('B2B_PROJECT')}
+                className={`rounded-lg px-3 py-1.5 transition ${
+                  isB2B ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                B2B / Project (Heavy)
+              </button>
+            </div>
+            <span className="text-[11px] font-medium text-slate-600">
+              {seller.name} · GSTIN {seller.gstin}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isB2B && (
+              <button
+                type="button"
+                onClick={() => onToggleB2bMarginOverride20(!b2bMarginOverride20)}
+                className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                  b2bMarginOverride20
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-white/90 bg-white/75 text-slate-700 hover:bg-white'
+                }`}
+              >
+                {b2bMarginOverride20 ? '20% Margin Override: ON' : 'Flat 20% Margin Override'}
+              </button>
+            )}
             {/* Compact GST Included / Excluded toggle */}
             <div
               role="group"
@@ -234,7 +315,7 @@ export default function QuoteWorkspace({
               onChange={(e) => onSelectCustomer(e.target.value)}
               className="rounded-lg border border-white/90 bg-white/75 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
             >
-              {SEED_CUSTOMERS.map((c) => (
+              {modeCustomers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {formatCustomerLabel(c)}
                 </option>
@@ -301,9 +382,9 @@ export default function QuoteWorkspace({
               onChange={(e) => setSelectedSku(e.target.value)}
               className="max-w-[230px] rounded-lg border border-white/90 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
             >
-              {CATALOG.map((item) => (
+              {modeCatalog.map((item) => (
                 <option key={item.sku} value={item.sku}>
-                  [{TRADE_LABELS[item.trade]}] {item.name} (₹{item.sellPrice})
+                  [{TRADE_LABELS[item.trade]}] {item.name} (₹{item.sellPrice.toLocaleString('en-IN')})
                 </option>
               ))}
             </select>
@@ -319,6 +400,21 @@ export default function QuoteWorkspace({
         </div>
 
         <div className="p-4">
+          {upsells.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              {upsells.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => handleAddSku(u.missingSku, u.defaultQty)}
+                  className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50/90 px-3 py-1 text-[11px] font-bold text-blue-800 transition hover:bg-blue-100"
+                >
+                  {u.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {finalTotal !== null && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/75 px-3.5 py-2 text-xs text-blue-950">
               <span className="inline-flex items-center gap-1.5">
@@ -653,41 +749,86 @@ export default function QuoteWorkspace({
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-                <div className="glass-sub flex items-center gap-3.5 rounded-xl p-3.5 md:col-span-6">
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt="Demo 40% Advance UPI QR"
-                      className="h-24 w-24 shrink-0 rounded-lg border border-white bg-white p-1.5 shadow-sm"
-                    />
-                  ) : (
-                    <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white/80 text-[10px] text-slate-400">
-                      QR
+                {!isB2B ? (
+                  <div className="glass-sub flex items-center gap-3.5 rounded-xl p-3.5 md:col-span-6">
+                    {showQr && qrDataUrl ? (
+                      <img
+                        src={qrDataUrl}
+                        alt="Dynamic UPI QR"
+                        className="h-24 w-24 shrink-0 rounded-lg border border-white bg-white p-1.5 shadow-sm"
+                      />
+                    ) : (
+                      <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white/80 text-center px-1 text-[10px] text-slate-500">
+                        {paymentRequest?.label ?? 'No QR in Draft'}
+                      </div>
+                    )}
+                    <div className="space-y-1 text-xs">
+                      <div className="text-sm font-bold text-slate-900 tabular-nums">
+                        {paymentRequest?.showQr
+                          ? `${paymentRequest.label}: `
+                          : '40% Advance: '}
+                        <span className="text-blue-700">
+                          {formatINR(
+                            paymentRequest?.showQr
+                              ? paymentRequest.qrAmount
+                              : evaluation.advance40,
+                            0
+                          )}
+                        </span>
+                      </div>
+                      {paymentRequest && !paymentRequest.showQr && (
+                        <div className="text-[11px] font-semibold text-emerald-700">
+                          {paymentRequest.receiptSummary ?? paymentRequest.label}
+                        </div>
+                      )}
+                      {showQr && (
+                        <div className="text-[11px] text-slate-600">
+                          Demo VPA:{' '}
+                          <code className="rounded bg-white/90 border border-slate-200 px-1.5 py-0.5 text-slate-900">
+                            {seller.upiVpa}
+                          </code>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        <strong className="text-slate-900">Schedule:</strong>{' '}
+                        {seller.workSchedule}
+                      </p>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        <strong className="text-slate-900">Terms:</strong>{' '}
+                        {seller.paymentTerms}
+                      </p>
                     </div>
-                  )}
-                  <div className="space-y-1 text-xs">
-                    <div className="text-sm font-bold text-slate-900 tabular-nums">
-                      40% Advance: <span className="text-blue-700">{formatINR(evaluation.advance40, 0)}</span>
+                  </div>
+                ) : (
+                  <div className="glass-sub flex flex-col justify-center gap-1.5 rounded-xl p-3.5 md:col-span-6 text-xs">
+                    <div className="text-sm font-bold text-slate-900">
+                      B2B Commercial BOQ Estimate
                     </div>
-                    <div className="text-[11px] text-slate-600">
-                      Demo VPA:{' '}
-                      <code className="rounded bg-white/90 border border-slate-200 px-1.5 py-0.5 text-slate-900">
-                        {DEMO_COMPANY.upiVpa}
-                      </code>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      <strong className="text-slate-900">Schedule:</strong>{' '}
-                      {DEMO_COMPANY.workSchedule}
+                    <p className="text-[11px] font-semibold text-amber-800">
+                      ESTIMATE - NOT A TAX INVOICE (UPI QR &amp; payment links hidden)
                     </p>
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      <strong className="text-slate-900">Terms:</strong>{' '}
-                      {DEMO_COMPANY.paymentTerms}
+                    {b2bMarginOverride20 && (
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/90 px-2.5 py-1.5 text-xs font-bold text-blue-900 tabular-nums">
+                        Estimate: {formatINR(evaluation.taxableTotal, 0)} (includes 20% estimated margin)
+                      </div>
+                    )}
+                    <p className="text-[11px] text-slate-600">
+                      <strong className="text-slate-900">Schedule:</strong> {seller.workSchedule}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      <strong className="text-slate-900">Terms:</strong> {seller.paymentTerms}
                     </p>
                   </div>
-                </div>
+                )}
 
                 <div className="glass-sub flex flex-col justify-between gap-3 rounded-xl p-3.5 md:col-span-6">
                   <div className="space-y-1.5 text-xs tabular-nums">
+                    {!isB2B && (
+                      <div className="rounded-md bg-slate-900/5 px-2 py-1 text-[11px] font-bold text-slate-800">
+                        Final Price: {formatINR(evaluation.grandTotal, 0)} | Your Profit:{' '}
+                        {formatINR(evaluation.netProfit, 0)}
+                      </div>
+                    )}
                     {evaluation.discountAmountApplied > 0 && (
                       <div className="flex justify-between text-emerald-700 font-medium">
                         <span>Discount ({evaluation.discountPctApplied.toFixed(1)}%)</span>
@@ -754,7 +895,8 @@ export default function QuoteWorkspace({
                           quoteNumber,
                           customer,
                           evaluation,
-                          qrDataUrl: qrDataUrl || undefined,
+                          qrDataUrl: showQr ? qrDataUrl || undefined : undefined,
+                          paymentRequest,
                         });
                         onQuoteSaved('pdf');
                       }}

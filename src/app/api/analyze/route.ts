@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { CATALOG } from '@/data/catalog';
+import { ALL_CATALOG_ITEMS, CATALOG } from '@/data/catalog';
 import { SEED_CUSTOMERS } from '@/data/customers';
 import {
   AnalyzeContext,
@@ -47,6 +47,7 @@ interface AnalyzeRequestBody {
 
 const VALID_COMMANDS = new Set<CommandType>([
   'create_quote',
+  'clone_quote',
   'add_item',
   'remove_item',
   'change_qty',
@@ -64,7 +65,7 @@ const VALID_COMMANDS = new Set<CommandType>([
   'undo',
 ]);
 
-const VALID_SKUS = new Set(CATALOG.map((c) => c.sku));
+const VALID_SKUS = new Set(ALL_CATALOG_ITEMS.map((c) => c.sku));
 
 const GEMINI_RESPONSE_SCHEMA = {
   type: 'OBJECT',

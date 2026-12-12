@@ -3,8 +3,9 @@
  * Single active deal thread per session; status flows DRAFT → QUOTED → ACCEPTED → JOB → INVOICED → PAID.
  */
 
+import { QuoteMode } from '@/data/catalog';
 import { CustomerProfile } from '@/data/customers';
-import { EvaluatedLine, QuoteLineInput } from './marginEngine';
+import { EvaluatedLine, QuoteLineInput, round2 } from './marginEngine';
 
 export type DealStatus =
   | 'DRAFT'
@@ -41,6 +42,15 @@ export const DEAL_STATUS_COLOR: Record<DealStatus, string> = {
   PAID: 'bg-emerald-100/90 text-emerald-900 border-emerald-400/80',
 };
 
+export type DealPaymentKind = 'advance' | 'balance' | 'other';
+
+export interface DealPayment {
+  id: string;
+  amount: number;
+  kind: DealPaymentKind;
+  at: string;
+}
+
 export interface InvoiceVariation {
   id: string;
   description: string;
@@ -51,6 +61,8 @@ export interface InvoiceVariation {
 export interface Deal {
   id: string;
   status: DealStatus;
+  quoteMode: QuoteMode;
+  b2bMarginOverride20?: boolean;
   customer: CustomerProfile;
 
   // Quote phase
@@ -82,8 +94,10 @@ export interface Deal {
   invoicedAt?: string;
 
   // Payment tracking
-  advanceReceived: number;    // recorded advance payments
-  balanceDue: number;         // grandTotal + variationTotal - advanceReceived
+  payments: DealPayment[];
+  amountPaid: number;
+  advanceReceived: number;    // kept in sync with amountPaid
+  balanceDue: number;         // round2(grandTotal + variationTotal - amountPaid)
   paidAt?: string;
 }
 
@@ -91,6 +105,7 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
   return {
     id: `deal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     status: 'DRAFT',
+    quoteMode: 'B2C_FAST',
     taxInclusive: true,
     lines: [],
     evaluatedLines: [],
@@ -107,15 +122,71 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
     upiUri: '',
     variations: [],
     variationTotal: 0,
+    payments: [],
+    amountPaid: 0,
     advanceReceived: 0,
     balanceDue: 0,
     ...partial,
   };
 }
 
+export function getAmountPaid(deal: Deal): number {
+  if (deal.payments && deal.payments.length > 0) {
+    return round2(deal.payments.reduce((s, p) => s + p.amount, 0));
+  }
+  return round2(Math.max(deal.amountPaid ?? 0, deal.advanceReceived ?? 0));
+}
+
 export function computeBalanceDue(deal: Deal): number {
-  const base = deal.grandTotal + deal.variationTotal;
-  return Math.max(0, base - deal.advanceReceived);
+  const base = round2(deal.grandTotal + (deal.variationTotal ?? 0));
+  const paid = getAmountPaid(deal);
+  return round2(Math.max(0, base - paid));
+}
+
+export type RecordPaymentResult =
+  | { ok: true; deal: Deal; payment: DealPayment }
+  | { ok: false; error: string };
+
+export function recordDealPayment(
+  deal: Deal,
+  rawAmount: number,
+  kind: DealPaymentKind = 'other'
+): RecordPaymentResult {
+  const amount = round2(rawAmount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: false, error: 'Payment amount must be greater than zero.' };
+  }
+  const currentDue = computeBalanceDue(deal);
+  if (amount > currentDue + 0.005) {
+    return {
+      ok: false,
+      error: `Payment of Rs ${amount.toFixed(2)} exceeds balance due of Rs ${currentDue.toFixed(2)}.`,
+    };
+  }
+
+  const payment: DealPayment = {
+    id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    amount,
+    kind,
+    at: new Date().toISOString(),
+  };
+
+  const payments = [...(deal.payments ?? []), payment];
+  const amountPaid = round2(payments.reduce((s, p) => s + p.amount, 0));
+  const balanceDue = round2(Math.max(0, deal.grandTotal + (deal.variationTotal ?? 0) - amountPaid));
+  const autoPaid = deal.status === 'INVOICED' && balanceDue <= 0.005;
+
+  const updated: Deal = {
+    ...deal,
+    payments,
+    amountPaid,
+    advanceReceived: amountPaid,
+    balanceDue: autoPaid ? 0 : balanceDue,
+    status: autoPaid ? 'PAID' : deal.status,
+    paidAt: autoPaid ? new Date().toISOString() : deal.paidAt,
+  };
+
+  return { ok: true, deal: updated, payment };
 }
 
 export function nextStatus(current: DealStatus): DealStatus | null {

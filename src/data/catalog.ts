@@ -1,4 +1,14 @@
-export type TradeTag = 'solar' | 'electrical' | 'cctv' | 'plumbing' | 'b2b_battery';
+export type QuoteMode = 'B2C_FAST' | 'B2B_PROJECT';
+
+export type TradeTag =
+  | 'solar'
+  | 'electrical'
+  | 'cctv'
+  | 'plumbing'
+  | 'b2b_battery'
+  | 'dg_power'
+  | 'control_panel'
+  | 'dg_rental';
 
 export interface RateHistoryEntry {
   date: string;
@@ -25,7 +35,25 @@ export interface CatalogItem {
   ratesUpdatedAt: string; // ISO date YYYY-MM-DD
 }
 
-export const DEMO_COMPANY = {
+export interface SellerProfile {
+  name: string;
+  shortName: string;
+  proprietor: string;
+  address: string;
+  city: string;
+  state: string;
+  stateCode: string;
+  gstin: string;
+  phone: string;
+  email: string;
+  upiVpa: string;
+  upiName: string;
+  workSchedule: string;
+  paymentTerms: string;
+  minMarginFloorPct: number;
+}
+
+export const DEMO_COMPANY: SellerProfile = {
   name: 'Solar Tech, Avadi, Chennai',
   shortName: 'Solar Tech, Avadi',
   proprietor: 'Ramesh',
@@ -41,7 +69,30 @@ export const DEMO_COMPANY = {
   workSchedule: '3 to 5 days after delivery of goods',
   paymentTerms:
     '40% advance on confirmation; 60% balance after installation & commissioning',
-} as const;
+  minMarginFloorPct: 12,
+};
+
+export const B2B_COMPANY: SellerProfile = {
+  name: 'Shakti Power Systems, Chennai',
+  shortName: 'Shakti Power Systems',
+  proprietor: 'Shakti Power Systems',
+  address: 'Guindy Industrial Estate, Chennai, Tamil Nadu - 600032',
+  city: 'Chennai',
+  state: 'Tamil Nadu',
+  stateCode: '33',
+  gstin: '33AABCS1429B1Z5', // Illustrative GSTIN
+  phone: '+91 90000 54321',
+  email: 'projects@shaktipower.example',
+  upiVpa: '',
+  upiName: 'Shakti Power Systems',
+  workSchedule: '4 to 6 weeks from PO & technical clearance',
+  paymentTerms: 'Commercial BOQ Estimate — payment milestones as per formal PO',
+  minMarginFloorPct: 12,
+};
+
+export function getSellerForMode(mode: QuoteMode): SellerProfile {
+  return mode === 'B2B_PROJECT' ? B2B_COMPANY : DEMO_COMPANY;
+}
 
 export const CATALOG_NOTICE =
   'Demo MVP catalog (database sync in Round 3) · Verify HSN/GST with your CA';
@@ -52,6 +103,9 @@ export const TRADE_LABELS: Record<TradeTag, string> = {
   cctv: 'CCTV & Switchboard',
   plumbing: 'Plumbing',
   b2b_battery: 'B2B Inverter & Battery',
+  dg_power: 'DG Sets',
+  control_panel: 'Control Panels',
+  dg_rental: 'DG Rental',
 };
 
 /**
@@ -214,6 +268,71 @@ export const CATALOG: CatalogItem[] = [
   },
 ];
 
+export const B2B_CATALOG: CatalogItem[] = [
+  {
+    sku: 'DG-125',
+    name: '125 kVA Diesel Generator Set',
+    trade: 'dg_power',
+    aliases: ['125 kva dg', '125kva', 'dg 125', 'dg-125', '125 kva generator'],
+    unit: 'Nos',
+    materialCost: 620000,
+    labourCost: 0,
+    sellPrice: 725000,
+    minMarginPct: 0.12,
+    hsn: '850212',
+    gstPct: 18,
+    ratesUpdatedAt: '2026-11-28',
+  },
+  {
+    sku: 'DG-250',
+    name: '250 kVA Diesel Generator Set',
+    trade: 'dg_power',
+    aliases: ['250 kva dg', '250kva', '250 kva', 'dg 250', 'dg-250', '250 kva generator'],
+    unit: 'Nos',
+    materialCost: 1000000,
+    labourCost: 0,
+    sellPrice: 1155000, // 1155000 / 1000000 = 1.155 (15.5% markup)
+    minMarginPct: 0.12,
+    hsn: '850212',
+    gstPct: 18,
+    ratesUpdatedAt: '2026-11-28',
+  },
+  {
+    sku: 'AMF-01',
+    name: 'AMF Control Panel',
+    trade: 'control_panel',
+    aliases: ['amf panel', 'amf control panel', 'amf-01', 'amf', 'auto mains failure'],
+    unit: 'Nos',
+    materialCost: 22000,
+    labourCost: 0,
+    sellPrice: 28000,
+    minMarginPct: 0.12,
+    hsn: '853710',
+    gstPct: 18,
+    ratesUpdatedAt: '2026-11-28',
+  },
+  {
+    sku: 'DG-RENT-125',
+    name: '125 kVA DG Set Rental (Monthly)',
+    trade: 'dg_rental',
+    aliases: ['125 kva rental', 'dg rental', 'dg-rent-125', 'generator rental'],
+    unit: 'Month',
+    materialCost: 32000,
+    labourCost: 0,
+    sellPrice: 42000,
+    minMarginPct: 0.12,
+    hsn: '997319',
+    gstPct: 18,
+    ratesUpdatedAt: '2026-11-28',
+  },
+];
+
+export const ALL_CATALOG_ITEMS: CatalogItem[] = [...CATALOG, ...B2B_CATALOG];
+
+export function getCatalogForMode(mode: QuoteMode): CatalogItem[] {
+  return mode === 'B2B_PROJECT' ? B2B_CATALOG : CATALOG;
+}
+
 export function findCatalogItem(sku: string): CatalogItem | undefined {
-  return CATALOG.find((item) => item.sku.toUpperCase() === sku.toUpperCase());
+  return ALL_CATALOG_ITEMS.find((item) => item.sku.toUpperCase() === sku.toUpperCase());
 }

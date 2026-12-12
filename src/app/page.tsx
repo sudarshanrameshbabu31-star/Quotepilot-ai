@@ -13,17 +13,21 @@ import {
   Menu,
   ChevronDown,
 } from 'lucide-react';
-import { DEMO_COMPANY } from '@/data/catalog';
+import { getSellerForMode, QuoteMode } from '@/data/catalog';
 import {
+  ALL_CUSTOMERS,
+  B2B_CUSTOMERS,
+  B2B_PAST_QUOTES,
   CustomerProfile,
   formatCustomerLabel,
+  getCustomersForMode,
   matchCustomers,
   SEED_CUSTOMERS,
 } from '@/data/customers';
 import {
   clearAllLocalData,
-  computeAllBalances,
-  computeCustomerBalance,
+  computeAllDerivedDues,
+  computeDerivedCustomerDue,
   getEffectiveCatalogItem,
   getInitialLedgerEntries,
   getStaleItemsInQuote,
@@ -48,11 +52,14 @@ import {
 } from '@/lib/marginEngine';
 import {
   Deal,
+  DealPaymentKind,
   computeBalanceDue,
   InvoiceVariation,
   makeDeal,
   makeInvoiceNumber,
+  recordDealPayment,
 } from '@/lib/deal';
+import { getPaymentRequest } from '@/lib/paymentState';
 import {
   buildOutboundPayload,
   buildWaLink,
@@ -121,6 +128,42 @@ export default function HomePage() {
   const [isMuted, setIsMuted] = useState(false);
   const [activeTab, setActiveTab] = useState<'quote' | 'khata' | 'channel'>('quote');
 
+interface ModeDraftState {
+  customerId: string;
+  lines: QuoteLineInput[];
+  extraExpenses: number;
+  taxInclusive: boolean;
+  discountPct: number | null;
+  discountAmount: number | null;
+  finalTotal: number | null;
+  b2bMarginOverride20: boolean;
+}
+
+  const [quoteMode, setQuoteMode] = useState<QuoteMode>('B2C_FAST');
+  const [b2bMarginOverride20, setB2bMarginOverride20] = useState(false);
+  const modeDraftsRef = useRef<Record<QuoteMode, ModeDraftState>>({
+    B2C_FAST: {
+      customerId: SEED_CUSTOMERS[0].id,
+      lines: [],
+      extraExpenses: 0,
+      taxInclusive: true,
+      discountPct: null,
+      discountAmount: null,
+      finalTotal: null,
+      b2bMarginOverride20: false,
+    },
+    B2B_PROJECT: {
+      customerId: B2B_CUSTOMERS[0].id,
+      lines: [],
+      extraExpenses: 0,
+      taxInclusive: false,
+      discountPct: null,
+      discountAmount: null,
+      finalTotal: null,
+      b2bMarginOverride20: false,
+    },
+  });
+
   const [selectedCustomerId, setSelectedCustomerId] = useState(SEED_CUSTOMERS[0].id);
   const [lines, setLines] = useState<QuoteLineInput[]>([]);
   const [extraExpenses, setExtraExpenses] = useState(0);
@@ -178,6 +221,7 @@ export default function HomePage() {
 
   // Deal lifecycle
   const [deal, setDeal] = useState<Deal | null>(null);
+  const [allDeals, setAllDeals] = useState<Deal[]>([]);
   const [isPreview, setIsPreview] = useState(false);
   const [sentPayload, setSentPayload] = useState<OutboundQuotePayload | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -197,12 +241,15 @@ export default function HomePage() {
     setRateOverrides(loadRateOverrides());
     const loaded = loadDeals();
     dealsRef.current = loaded;
+    setAllDeals(loaded);
     // Resume the most recent non-PAID deal if it exists
     const active = loaded.find(
       (d) => d.status !== 'PAID' && d.status !== 'DRAFT'
     );
     if (active) {
       setDeal(active);
+      setQuoteMode(active.quoteMode ?? 'B2C_FAST');
+      setB2bMarginOverride20(Boolean(active.b2bMarginOverride20));
       setSelectedCustomerId(active.customer.id);
       setLines(active.lines);
       setExtraExpenses(active.extraExpenses);
@@ -213,24 +260,27 @@ export default function HomePage() {
     }
   }, []);
 
+  const activeSeller = useMemo(() => getSellerForMode(quoteMode), [quoteMode]);
+
   const selectedCustomer = useMemo(
     () =>
-      SEED_CUSTOMERS.find((c) => c.id === selectedCustomerId) ?? SEED_CUSTOMERS[0],
-    [selectedCustomerId]
+      ALL_CUSTOMERS.find((c) => c.id === selectedCustomerId) ??
+      getCustomersForMode(quoteMode)[0],
+    [selectedCustomerId, quoteMode]
   );
 
   const pendingUdhaar = useMemo(
-    () => computeCustomerBalance(selectedCustomer, ledgerEntries),
-    [selectedCustomer, ledgerEntries]
+    () => computeDerivedCustomerDue(selectedCustomer.id, allDeals),
+    [selectedCustomer.id, allDeals]
   );
 
   const totalReceivable = useMemo(
     () =>
-      computeAllBalances(ledgerEntries).reduce(
+      computeAllDerivedDues(allDeals, ALL_CUSTOMERS).reduce(
         (sum, b) => sum + Math.max(0, b.balance),
         0
       ),
-    [ledgerEntries]
+    [allDeals]
   );
 
   const catalogLookup = useCallback(
@@ -245,6 +295,8 @@ export default function HomePage() {
         customer: selectedCustomer,
         extraExpenses,
         taxInclusive,
+        quoteMode,
+        b2bMarginOverride20,
         discountPct,
         discountAmount,
         finalTotal,
@@ -256,6 +308,8 @@ export default function HomePage() {
       selectedCustomer,
       extraExpenses,
       taxInclusive,
+      quoteMode,
+      b2bMarginOverride20,
       discountPct,
       discountAmount,
       finalTotal,
@@ -271,13 +325,68 @@ export default function HomePage() {
       customer: selectedCustomer,
       extraExpenses,
       taxInclusive,
+      quoteMode,
+      b2bMarginOverride20,
       discountPct: whatIfDiscount.pct ?? null,
       discountAmount: whatIfDiscount.amount ?? null,
       finalTotal: null,
       advisoryOffer: null,
       catalogLookup,
     });
-  }, [whatIfDiscount, lines, selectedCustomer, extraExpenses, taxInclusive, catalogLookup]);
+  }, [
+    whatIfDiscount,
+    lines,
+    selectedCustomer,
+    extraExpenses,
+    taxInclusive,
+    quoteMode,
+    b2bMarginOverride20,
+    catalogLookup,
+  ]);
+
+  const paymentRequest = useMemo(
+    () => (deal ? getPaymentRequest(deal) : undefined),
+    [deal]
+  );
+
+  const handleSwitchQuoteMode = useCallback(
+    (nextMode: QuoteMode) => {
+      if (nextMode === quoteMode) return;
+      modeDraftsRef.current[quoteMode] = {
+        customerId: selectedCustomerId,
+        lines,
+        extraExpenses,
+        taxInclusive,
+        discountPct,
+        discountAmount,
+        finalTotal,
+        b2bMarginOverride20,
+      };
+      const target = modeDraftsRef.current[nextMode];
+      setQuoteMode(nextMode);
+      setSelectedCustomerId(target.customerId);
+      setLines(target.lines);
+      setExtraExpenses(target.extraExpenses);
+      setTaxInclusive(target.taxInclusive);
+      setDiscountPct(target.discountPct);
+      setDiscountAmount(target.discountAmount);
+      setFinalTotal(target.finalTotal);
+      setB2bMarginOverride20(target.b2bMarginOverride20);
+      setWhatIfDiscount(null);
+      setAdvisoryOffer(null);
+    },
+    [
+      quoteMode,
+      selectedCustomerId,
+      lines,
+      extraExpenses,
+      taxInclusive,
+      discountPct,
+      discountAmount,
+      finalTotal,
+      b2bMarginOverride20,
+    ]
+  );
 
   const staleItems = useMemo(
     () => getStaleItemsInQuote(lines, rateOverrides),
@@ -290,8 +399,10 @@ export default function HomePage() {
   const persistDeal = useCallback((updated: Deal) => {
     setDeal(updated);
     const all = dealsRef.current.filter((d) => d.id !== updated.id);
-    dealsRef.current = [...all, updated];
-    saveDeals(dealsRef.current);
+    const nextDeals = [...all, updated];
+    dealsRef.current = nextDeals;
+    setAllDeals(nextDeals);
+    saveDeals(nextDeals);
   }, []);
 
   // ─── Speech ───────────────────────────────────────────────────────────────
@@ -407,6 +518,8 @@ export default function HomePage() {
       customer: selectedCustomer,
       quoteNumber,
       status: 'DRAFT',
+      quoteMode,
+      b2bMarginOverride20,
       taxInclusive,
       discountPct,
       discountAmount,
@@ -423,15 +536,18 @@ export default function HomePage() {
       totalGst: evaluation.totalGst,
       isIntraState: evaluation.isIntraState,
       upiUri: evaluation.upiUri,
+      balanceDue: evaluation.grandTotal,
     });
 
     // Save PDF data URL to deal record
     try {
+      const reqState = getPaymentRequest(newDeal);
       const pdfDataUrl = generateQuotationPdfDataUrl({
         quoteNumber,
         customer: selectedCustomer,
         evaluation,
-        qrDataUrl,
+        qrDataUrl: reqState.showQr ? qrDataUrl : undefined,
+        paymentRequest: reqState,
       });
       newDeal.pdfDataUrl = pdfDataUrl;
     } catch {
@@ -497,23 +613,11 @@ export default function HomePage() {
     setSentPayload(payload);
     setActiveTab('channel');
 
-    // Add ledger debit for new quote
-    const debitEntry: LedgerEntry = {
-      id: `led-qt-${Date.now()}`,
-      customerId: selectedCustomer.id,
-      customerLabel: formatCustomerLabel(selectedCustomer),
-      type: 'debit',
-      amount: updated.grandTotal,
-      note: `Quote ${quoteNumber} issued`,
-      createdAt: new Date().toISOString(),
-    };
-    setLedgerEntries((prev) => {
-      const next = [...prev, debitEntry];
-      saveLedgerEntries(next);
-      return next;
-    });
-
-    speakReply(`Quote ${quoteNumber} sent. Total ${formatINR(updated.grandTotal, 0)}. 40% Advance ${formatINR(updated.advance40, 0)}.`);
+    speakReply(
+      updated.quoteMode === 'B2B_PROJECT'
+        ? `Estimate ${quoteNumber} sent. Total ${formatINR(updated.grandTotal, 0)}.`
+        : `Quote ${quoteNumber} sent. Total ${formatINR(updated.grandTotal, 0)}. 40% Advance ${formatINR(updated.advance40, 0)}.`
+    );
   }, [deal, selectedCustomer, quoteNumber, persistDeal, speakReply]);
 
   // ─── Customer accepted → JOB ──────────────────────────────────────────────
@@ -576,27 +680,22 @@ export default function HomePage() {
 
   // ─── Record Advance/Payment ───────────────────────────────────────────────
   const handleRecordAdvance = useCallback(
-    (amount: number) => {
-      if (!deal) return;
-      const nextAdvance = round2(deal.advanceReceived + amount);
-      const nextBalance = computeBalanceDue({ ...deal, advanceReceived: nextAdvance });
-      const nextStatus = nextBalance <= 0 ? ('PAID' as const) : deal.status;
-      const updated: Deal = {
-        ...deal,
-        advanceReceived: nextAdvance,
-        balanceDue: nextBalance,
-        status: nextStatus,
-        paidAt: nextStatus === 'PAID' ? new Date().toISOString() : deal.paidAt,
-      };
+    (amount: number, kind: DealPaymentKind = 'other'): string | null => {
+      if (!deal) return 'No active deal.';
+      const res = recordDealPayment(deal, amount, kind);
+      if (!res.ok) {
+        return res.error;
+      }
+      const updated = res.deal;
       persistDeal(updated);
 
-      // Add payment entry to Khata
+      // Add payment entry to Khata history
       const payEntry: LedgerEntry = {
         id: `led-pay-${Date.now()}`,
         customerId: deal.customer.id,
         customerLabel: formatCustomerLabel(deal.customer),
         type: 'payment',
-        amount,
+        amount: res.payment.amount,
         note: `Payment recorded${deal.invoiceNumber ? ` for ${deal.invoiceNumber}` : ''}`,
         createdAt: new Date().toISOString(),
       };
@@ -607,10 +706,11 @@ export default function HomePage() {
       });
 
       speakReply(
-        nextStatus === 'PAID'
+        updated.status === 'PAID'
           ? `Fully paid. Balance is zero.`
-          : `Recorded ${formatINR(amount, 0)}. Balance due ${formatINR(nextBalance, 0)}.`
+          : `Recorded ${formatINR(res.payment.amount, 0)}. Balance due ${formatINR(updated.balanceDue, 0)}.`
       );
+      return null;
     },
     [deal, persistDeal, speakReply]
   );
@@ -681,7 +781,9 @@ export default function HomePage() {
 
       if (cmds[0].type === 'who_owes') {
         setActiveTab('khata');
-        const balances = computeAllBalances(ledgerEntries).filter((b) => b.balance > 0);
+        const balances = computeAllDerivedDues(allDeals, ALL_CUSTOMERS).filter(
+          (b) => b.balance > 0
+        );
         const reply =
           balances.length === 0
             ? 'No pending customer dues.'
@@ -714,6 +816,7 @@ export default function HomePage() {
       pushUndoSnapshot();
 
       let nextCustomer = selectedCustomer;
+      let nextMode = quoteMode;
       let nextLines = [...lines];
       let nextExtra = extraExpenses;
       let nextTaxInclusive = taxInclusive;
@@ -728,7 +831,8 @@ export default function HomePage() {
       const interpParts: string[] = [];
 
       const hasCreateQuote = cmds.some((c) => c.type === 'create_quote');
-      if (hasCreateQuote) {
+      const hasCloneQuote = cmds.some((c) => c.type === 'clone_quote');
+      if (hasCreateQuote || hasCloneQuote) {
         nextLines = [];
         nextExtra = 0;
         nextDiscountPct = null;
@@ -741,6 +845,42 @@ export default function HomePage() {
       }
 
       for (const cmd of cmds) {
+        if (cmd.type === 'clone_quote') {
+          const matchedCust = cmd.customerQuery
+            ? matchCustomers(cmd.customerQuery)[0]
+            : undefined;
+          const template =
+            B2B_PAST_QUOTES.find(
+              (q) =>
+                (matchedCust && q.customerId === matchedCust.id) ||
+                (cmd.customerQuery &&
+                  cmd.customerQuery.toLowerCase().includes(q.quoteId.toLowerCase()))
+            ) ?? B2B_PAST_QUOTES[0];
+          if (template) {
+            nextMode = template.quoteMode;
+            setQuoteMode(template.quoteMode);
+            nextTaxInclusive = template.taxInclusive;
+            const cust =
+              ALL_CUSTOMERS.find((c) => c.id === template.customerId) ?? nextCustomer;
+            nextCustomer = cust;
+            setSelectedCustomerId(cust.id);
+            nextLines = template.lines.map((tl, i) => {
+              const item = catalogLookup(tl.sku);
+              return {
+                id: `ln-clone-${Date.now()}-${i}`,
+                sku: tl.sku,
+                name: item?.name ?? tl.sku,
+                qty: tl.qty,
+                unit: item?.unit ?? 'Nos',
+                materialCost: tl.materialCost,
+                labourCost: tl.labourCost,
+                otherCost: tl.otherCost,
+                sellPrice: tl.sellPrice,
+              };
+            });
+            interpParts.push(`cloned ${template.quoteId} (${cust.name})`);
+          }
+        }
         if (cmd.type === 'create_quote' && cmd.customerQuery) {
           const matches = matchCustomers(cmd.customerQuery);
           if (matches.length > 1) {
@@ -891,6 +1031,8 @@ export default function HomePage() {
         customer: nextCustomer,
         extraExpenses: nextExtra,
         taxInclusive: nextTaxInclusive,
+        quoteMode: nextMode,
+        b2bMarginOverride20,
         discountPct: nextDiscountPct,
         discountAmount: nextDiscountAmount,
         finalTotal: nextFinal,
@@ -1130,8 +1272,10 @@ export default function HomePage() {
     setPendingMissingPrompt(null);
     setAppliedInterpretation(null);
     setDeal(null);
+    setAllDeals([]);
     setIsPreview(false);
     setSentPayload(null);
+    setB2bMarginOverride20(false);
     dealsRef.current = [];
   };
 
@@ -1166,7 +1310,7 @@ export default function HomePage() {
                   Speak the quote
                 </span>
                 <span className="hidden sm:inline-block rounded-lg border border-white/85 bg-white/65 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
-                  {DEMO_COMPANY.name} · Prop: {DEMO_COMPANY.proprietor}
+                  {activeSeller.name} · Prop: {activeSeller.proprietor}
                 </span>
               </div>
               <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
@@ -1423,6 +1567,11 @@ export default function HomePage() {
 
           {activeTab === 'quote' && (
             <QuoteWorkspace
+              quoteMode={quoteMode}
+              onSwitchQuoteMode={handleSwitchQuoteMode}
+              b2bMarginOverride20={b2bMarginOverride20}
+              onToggleB2bMarginOverride20={setB2bMarginOverride20}
+              paymentRequest={paymentRequest}
               customer={selectedCustomer}
               onSelectCustomer={setSelectedCustomerId}
               pendingUdhaar={pendingUdhaar}
@@ -1485,7 +1634,8 @@ export default function HomePage() {
                       quoteNumber,
                       customer: selectedCustomer,
                       evaluation,
-                      qrDataUrl,
+                      qrDataUrl: paymentRequest?.showQr ? qrDataUrl : undefined,
+                      paymentRequest,
                     })
                   }
                   onOpenWhatsApp={handleOpenWhatsApp}
@@ -1505,6 +1655,8 @@ export default function HomePage() {
           {activeTab === 'khata' && (
             <KhataLedger
               entries={ledgerEntries}
+              deals={allDeals}
+              customers={ALL_CUSTOMERS}
               savedQuotes={savedQuotes}
               onAddEntry={(params) => {
                 const cust =

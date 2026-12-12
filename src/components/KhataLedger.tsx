@@ -2,9 +2,14 @@
 
 import React, { useState } from 'react';
 import { BookOpen, PlusCircle } from 'lucide-react';
-import { formatCustomerLabel, SEED_CUSTOMERS } from '@/data/customers';
 import {
-  computeAllBalances,
+  ALL_CUSTOMERS,
+  CustomerProfile,
+  formatCustomerLabel,
+} from '@/data/customers';
+import { Deal } from '@/lib/deal';
+import {
+  computeAllDerivedDues,
   LedgerEntry,
   SavedQuote,
 } from '@/lib/ledger';
@@ -12,6 +17,8 @@ import { formatINR } from '@/lib/marginEngine';
 
 interface KhataLedgerProps {
   entries: LedgerEntry[];
+  deals: Deal[];
+  customers?: CustomerProfile[];
   savedQuotes: SavedQuote[];
   onAddEntry: (params: {
     customerId: string;
@@ -23,15 +30,17 @@ interface KhataLedgerProps {
 
 export default function KhataLedger({
   entries,
+  deals,
+  customers = ALL_CUSTOMERS,
   savedQuotes,
   onAddEntry,
 }: KhataLedgerProps) {
-  const [customerId, setCustomerId] = useState(SEED_CUSTOMERS[0].id);
+  const [customerId, setCustomerId] = useState(customers[0].id);
   const [entryType, setEntryType] = useState<'payment' | 'debit'>('payment');
   const [amount, setAmount] = useState('2000');
   const [note, setNote] = useState('Payment received');
 
-  const balances = computeAllBalances(entries);
+  const balances = computeAllDerivedDues(deals, customers);
   const totalReceivable = balances.reduce(
     (sum, b) => sum + Math.max(0, b.balance),
     0
@@ -109,7 +118,7 @@ export default function KhataLedger({
               onChange={(e) => setCustomerId(e.target.value)}
               className="rounded-lg border border-slate-200/90 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none sm:col-span-4"
             >
-              {SEED_CUSTOMERS.map((c) => (
+              {customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {formatCustomerLabel(c)}
                 </option>
