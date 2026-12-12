@@ -32,6 +32,7 @@ import { computeBalanceDue, makeDeal, recordDealPayment } from '../src/lib/deal'
 import { getPaymentRequest } from '../src/lib/paymentState';
 import { buildOutboundPayload, buildQuoteSummaryText } from '../src/lib/channel';
 import { getUpsellSuggestions } from '../src/lib/upsell';
+import { buildGeminiPrompt, sanitizeGeminiResponse } from '../src/lib/analyzeHelpers';
 
 const AS_OF_DATE = '2026-11-30';
 
@@ -455,6 +456,32 @@ kv('Zero Dues -> Partial Invoice Due', `${zeroDues[0].balance} -> ${derivedAfter
 kv('Clone ABC + 4% -> Safe Counter', `${clone4Eval.trafficLight} (${clone4Eval.marginPct}%) -> ${cloneSafeEval.trafficLight} (${cloneSafeEval.marginPct}%)`);
 kv('B2B 20% Margin Override', `${formatINR(b2bOverride20Eval.taxableTotal, 0)} (${b2bOverride20Eval.marginPct.toFixed(2)}%)`);
 
+// ─── SCENARIO 8: Sanitizer SKU Whitelist & Zero Cost/Price in Gemini Prompt ───
+hr('SCENARIO 8 — Sanitizer Rejects Unknown SKUs & Prompt Has No Costs/Prices');
+
+const promptStr = buildGeminiPrompt('Quote 1 3kW solar', false);
+assert(!promptStr.includes('materialCost') && !promptStr.includes('sellPrice'), 'Gemini prompt must not include cost/price keys');
+assert(!promptStr.includes('178000') && !promptStr.includes('210000') && !promptStr.includes('1155000') && !promptStr.includes('1000000'), 'Gemini prompt must not leak catalog costs or sell prices');
+
+const sanitizerTest = sanitizeGeminiResponse(
+  {
+    transcript: 'add fake item and 1 solar',
+    detectedLanguage: 'en',
+    detected_language: 'en-IN',
+    confidence: 0.9,
+    commands: [
+      { type: 'add_item', sku: 'FAKE-SKU-999', qty: 1 },
+      { type: 'add_item', sku: 'SOL-3KW-TK', qty: 1 },
+    ],
+  },
+  { commands: [], detectedLanguage: 'en', confidence: 0.5 },
+  'add fake item and 1 solar'
+);
+assert(sanitizerTest !== null, 'Sanitizer should return valid result for valid + invalid mix');
+assert(sanitizerTest!.parsed.commands.length === 1 && sanitizerTest!.parsed.commands[0].sku === 'SOL-3KW-TK', 'Sanitizer must reject unknown SKU FAKE-SKU-999');
+kv('Gemini prompt cost/price leak', 'NONE (verified)');
+kv('Sanitizer unknown SKU rejection', 'PASSED (FAKE-SKU-999 dropped)');
+
 console.log('\n' + '═'.repeat(64));
-console.log('  ✓ All 7 scenarios + Round 3b assertions passed. Demo values only — verify with CA.');
+console.log('  ✓ All 8 scenarios + assertions passed. Demo values only — verify with CA.');
 console.log('═'.repeat(64) + '\n');

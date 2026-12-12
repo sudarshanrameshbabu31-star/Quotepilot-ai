@@ -11,25 +11,39 @@ import { CustomerProfile } from '@/data/customers';
 export type CommandType =
   | 'create_quote'
   | 'clone_quote'
+  | 'update_quote'
   | 'add_item'
   | 'remove_item'
   | 'change_qty'
   | 'add_template'
+  | 'add_catalog_item'
   | 'set_cost'
   | 'add_expense'
   | 'set_markup'
   | 'gst_extra'
   | 'gst_included'
+  | 'tax_mode'
+  | 'quote_mode'
   | 'check_margin'
   | 'set_final_price'
   | 'apply_discount'
   | 'rate_update'
+  | 'add_customer'
+  | 'record_payment'
+  | 'accept_quote'
+  | 'mark_job'
+  | 'create_invoice'
   | 'who_owes'
   | 'undo';
 
 export interface ParsedCommand {
   type: CommandType;
   customerQuery?: string;
+  customerName?: string;
+  customerArea?: string;
+  customerPhone?: string;
+  customerGstin?: string;
+  customerProject?: string;
   sku?: string;
   itemQuery?: string;
   qty?: number;
@@ -40,6 +54,8 @@ export interface ParsedCommand {
   requested_discount_pct?: number;
   requested_discount_amount?: number;
   what_if?: boolean;
+  taxInclusive?: boolean;
+  quoteMode?: QuoteMode;
   templateName?: string;
   rateDirection?: 'same' | 'up' | 'down';
   missingPricePrompt?: string;
@@ -48,6 +64,8 @@ export interface ParsedCommand {
 export interface ParsedSpeechResult {
   commands: ParsedCommand[];
   detectedLanguage: 'en' | 'ta' | 'hi' | 'mixed';
+  detected_language?: 'ta-IN' | 'hi-IN' | 'en-IN';
+  confirmation_text?: string;
   confidence: number;
 }
 

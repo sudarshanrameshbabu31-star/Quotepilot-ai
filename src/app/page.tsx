@@ -87,6 +87,9 @@ import ApiKeysModal, {
   SESSION_GEMINI_KEY_STORAGE,
   SESSION_SARVAM_KEY_STORAGE,
 } from '@/components/ApiKeysModal';
+import NewCustomerModal, { inferStateFromGstin } from '@/components/NewCustomerModal';
+
+const CUSTOM_CUSTOMERS_KEY = 'bolquote_custom_customers_v1';
 
 interface AnalyzeApiResponse {
   parsed: ParsedSpeechResult;
@@ -125,8 +128,11 @@ export default function HomePage() {
   const [language, setLanguage] = useState<SpeechLocaleChoice>('auto');
   const [detectedLanguage, setDetectedLanguage] = useState<'en' | 'ta' | 'hi' | 'mixed'>('en');
   const [syncedTranscript, setSyncedTranscript] = useState<{ text: string; id: number } | null>(null);
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useState(true); // Default Voice Reply: OFF
   const [activeTab, setActiveTab] = useState<'quote' | 'khata' | 'channel'>('quote');
+
+  const [customCustomers, setCustomCustomers] = useState<CustomerProfile[]>([]);
+  const [newCustomerModalOpen, setNewCustomerModalOpen] = useState(false);
 
 interface ModeDraftState {
   customerId: string;
@@ -239,6 +245,15 @@ interface ModeDraftState {
     setLedgerEntries(loadLedgerEntries());
     setSavedQuotes(loadSavedQuotes());
     setRateOverrides(loadRateOverrides());
+    try {
+      const rawCustom = window.localStorage.getItem(CUSTOM_CUSTOMERS_KEY);
+      if (rawCustom) {
+        const parsedCustom = JSON.parse(rawCustom);
+        if (Array.isArray(parsedCustom)) setCustomCustomers(parsedCustom);
+      }
+    } catch {
+      // Ignore storage errors
+    }
     const loaded = loadDeals();
     dealsRef.current = loaded;
     setAllDeals(loaded);
@@ -262,11 +277,21 @@ interface ModeDraftState {
 
   const activeSeller = useMemo(() => getSellerForMode(quoteMode), [quoteMode]);
 
+  const allCustomersList = useMemo(
+    () => [...ALL_CUSTOMERS, ...customCustomers],
+    [customCustomers]
+  );
+
+  const modeCustomersList = useMemo(
+    () => [...getCustomersForMode(quoteMode), ...customCustomers],
+    [quoteMode, customCustomers]
+  );
+
   const selectedCustomer = useMemo(
     () =>
-      ALL_CUSTOMERS.find((c) => c.id === selectedCustomerId) ??
-      getCustomersForMode(quoteMode)[0],
-    [selectedCustomerId, quoteMode]
+      allCustomersList.find((c) => c.id === selectedCustomerId) ??
+      modeCustomersList[0],
+    [allCustomersList, modeCustomersList, selectedCustomerId]
   );
 
   const pendingUdhaar = useMemo(
@@ -276,12 +301,25 @@ interface ModeDraftState {
 
   const totalReceivable = useMemo(
     () =>
-      computeAllDerivedDues(allDeals, ALL_CUSTOMERS).reduce(
+      computeAllDerivedDues(allDeals, allCustomersList).reduce(
         (sum, b) => sum + Math.max(0, b.balance),
         0
       ),
-    [allDeals]
+    [allDeals, allCustomersList]
   );
+
+  const handleSaveNewCustomer = useCallback((newCust: CustomerProfile) => {
+    setCustomCustomers((prev) => {
+      const next = [...prev, newCust];
+      try {
+        window.localStorage.setItem(CUSTOM_CUSTOMERS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    setSelectedCustomerId(newCust.id);
+  }, []);
 
   const catalogLookup = useCallback(
     (sku: string) => getEffectiveCatalogItem(sku, rateOverrides),
@@ -405,27 +443,64 @@ interface ModeDraftState {
     saveDeals(nextDeals);
   }, []);
 
-  // ─── Speech ───────────────────────────────────────────────────────────────
+  // ─── Speech (Sarvam TTS -> browser speechSynthesis fallback) ──────────────
   const speakReply = useCallback(
-    (text: string, langOverride?: 'en' | 'ta' | 'hi' | 'mixed') => {
-      if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    async (
+      text: string,
+      langOverride?: 'en' | 'ta' | 'hi' | 'mixed',
+      force = false
+    ) => {
+      if ((isMuted && !force) || typeof window === 'undefined') return;
+      const cleanText = text.trim().slice(0, 2500);
+      if (!cleanText) return;
+
+      const activeLang = langOverride ?? detectedLanguage;
+      const languageCode =
+        activeLang === 'ta'
+          ? 'ta-IN'
+          : activeLang === 'hi'
+          ? 'hi-IN'
+          : 'en-IN';
+
+      if (sessionSarvamKey.trim()) {
+        try {
+          const res = await fetch('/api/tts', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-sarvam-api-key': sessionSarvamKey.trim(),
+            },
+            body: JSON.stringify({ text: cleanText, language_code: languageCode }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            audioBase64?: string;
+            mimeType?: string;
+          };
+          if (data.ok && data.audioBase64) {
+            const audio = new Audio(
+              `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
+            );
+            await audio.play();
+            return;
+          }
+        } catch {
+          // Fall through to browser speechSynthesis
+        }
+      }
+
+      if (!('speechSynthesis' in window)) return;
       try {
         window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        const activeLang = langOverride ?? detectedLanguage;
-        u.lang =
-          activeLang === 'ta'
-            ? 'ta-IN'
-            : activeLang === 'hi'
-            ? 'hi-IN'
-            : 'en-IN';
+        const u = new SpeechSynthesisUtterance(cleanText);
+        u.lang = languageCode;
         u.rate = 1.04;
         window.speechSynthesis.speak(u);
       } catch {
         // Ignore speech synthesis failures
       }
     },
-    [isMuted, detectedLanguage]
+    [isMuted, detectedLanguage, sessionSarvamKey]
   );
 
   // ─── Undo ─────────────────────────────────────────────────────────────────
@@ -759,8 +834,109 @@ interface ModeDraftState {
 
       const cmds = data.parsed.commands;
       if (cmds.length === 0) {
-        const reply = 'No command matched. Try naming items, quantities, or a customer.';
-        speakReply(reply);
+        const reply = "I didn't catch that. Try one of the examples below:";
+        speakReply(reply, data.parsed.detectedLanguage);
+        setFeed((prev) => [
+          {
+            id: `fd-${Date.now()}`,
+            spokenText: text,
+            replyText: reply,
+            detectedLanguage: data.parsed.detectedLanguage,
+            engine: data.engine,
+            timestamp: new Date().toISOString(),
+            notUnderstood: true,
+          },
+          ...prev,
+        ]);
+        return;
+      }
+
+      if (cmds[0].type === 'quote_mode' && cmds[0].quoteMode) {
+        handleSwitchQuoteMode(cmds[0].quoteMode);
+        const reply =
+          cmds[0].quoteMode === 'B2B_PROJECT'
+            ? 'Switched to B2B / Project mode (Shakti Power Systems).'
+            : 'Switched to B2C / Retail mode (Solar Tech).';
+        speakReply(reply, data.parsed.detectedLanguage);
+        setFeed((prev) => [
+          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
+          ...prev,
+        ]);
+        return;
+      }
+
+      if (cmds[0].type === 'add_customer' && cmds[0].customerName) {
+        const gstin = cmds[0].customerGstin ?? '';
+        const { stateName } = inferStateFromGstin(gstin);
+        const newCust: CustomerProfile = {
+          id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          name: cmds[0].customerName,
+          area: cmds[0].customerArea ?? 'Chennai',
+          project: cmds[0].customerProject ?? 'General Quote',
+          aliases: [cmds[0].customerName.toLowerCase()],
+          phone: cmds[0].customerPhone,
+          gstin: gstin || undefined,
+          state: stateName,
+          udhaar: 0,
+        };
+        handleSaveNewCustomer(newCust);
+        const reply = `Added customer ${newCust.name} (${newCust.area}) with ₹0 due.`;
+        speakReply(reply, data.parsed.detectedLanguage);
+        setFeed((prev) => [
+          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
+          ...prev,
+        ]);
+        return;
+      }
+
+      if (cmds[0].type === 'accept_quote' && deal) {
+        handleCustomerAccepted();
+        const reply = `Quote ${deal.quoteNumber} accepted and moved to Job.`;
+        setFeed((prev) => [
+          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
+          ...prev,
+        ]);
+        return;
+      }
+
+      if (cmds[0].type === 'mark_job' && deal) {
+        const updated: Deal = {
+          ...deal,
+          status: 'JOB',
+          jobScope: deal.evaluatedLines.map((l) => `${l.name} ×${l.qty}`).join(', '),
+        };
+        persistDeal(updated);
+        const reply = `Marked ${deal.quoteNumber} as Job.`;
+        speakReply(reply, data.parsed.detectedLanguage);
+        setFeed((prev) => [
+          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
+          ...prev,
+        ]);
+        return;
+      }
+
+      if (cmds[0].type === 'create_invoice' && deal && deal.status === 'JOB') {
+        handleCreateInvoice();
+        const reply = `Invoice created for ${deal.customer.name}.`;
+        setFeed((prev) => [
+          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
+          ...prev,
+        ]);
+        return;
+      }
+
+      if (cmds[0].type === 'record_payment' && cmds[0].amount) {
+        if (!deal) {
+          const reply = 'No active deal to record payment on. Generate a quote first.';
+          speakReply(reply, data.parsed.detectedLanguage);
+          setFeed((prev) => [
+            { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
+            ...prev,
+          ]);
+          return;
+        }
+        const err = handleRecordAdvance(cmds[0].amount, deal.status === 'INVOICED' ? 'balance' : 'advance');
+        const reply = err ?? `Recorded ${formatINR(cmds[0].amount, 0)} on ${deal.quoteNumber}.`;
         setFeed((prev) => [
           { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
           ...prev,
@@ -894,7 +1070,7 @@ interface ModeDraftState {
           }
         }
 
-        if (cmd.type === 'add_item' && cmd.sku) {
+        if ((cmd.type === 'add_item' || cmd.type === 'add_catalog_item') && cmd.sku) {
           const item = catalogLookup(cmd.sku);
           if (item) {
             nextLines.push({
@@ -968,6 +1144,11 @@ interface ModeDraftState {
           gstIncludedPref = true;
           nextTaxInclusive = true;
           interpParts.push('GST included');
+        }
+        if (cmd.type === 'tax_mode' && cmd.taxInclusive !== undefined) {
+          gstIncludedPref = cmd.taxInclusive;
+          nextTaxInclusive = cmd.taxInclusive;
+          interpParts.push(cmd.taxInclusive ? 'GST included' : 'GST extra');
         }
         if (cmd.type === 'apply_discount') {
           if (cmd.what_if) {
@@ -1497,6 +1678,8 @@ interface ModeDraftState {
             syncedTranscript={syncedTranscript}
             isMuted={isMuted}
             onToggleMute={() => setIsMuted((m) => !m)}
+            sarvamApiKey={sessionSarvamKey}
+            onReadAloud={(text, lang) => speakReply(text, lang, true)}
             isAnalyzing={isAnalyzing}
             feed={feed}
             onRunTranscript={handleRunTranscript}
@@ -1573,7 +1756,9 @@ interface ModeDraftState {
               onToggleB2bMarginOverride20={setB2bMarginOverride20}
               paymentRequest={paymentRequest}
               customer={selectedCustomer}
+              customers={modeCustomersList}
               onSelectCustomer={setSelectedCustomerId}
+              onOpenNewCustomer={() => setNewCustomerModalOpen(true)}
               pendingUdhaar={pendingUdhaar}
               lines={lines}
               onUpdateLines={setLines}
@@ -1656,7 +1841,7 @@ interface ModeDraftState {
             <KhataLedger
               entries={ledgerEntries}
               deals={allDeals}
-              customers={ALL_CUSTOMERS}
+              customers={allCustomersList}
               savedQuotes={savedQuotes}
               onAddEntry={(params) => {
                 const cust =
@@ -1720,6 +1905,12 @@ interface ModeDraftState {
           }
         }}
         onClose={() => setApiKeysModalOpen(false)}
+      />
+
+      <NewCustomerModal
+        open={newCustomerModalOpen}
+        onClose={() => setNewCustomerModalOpen(false)}
+        onSave={handleSaveNewCustomer}
       />
     </div>
   );

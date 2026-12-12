@@ -14,6 +14,7 @@ import {
   Mic,
   Calculator,
   Send,
+  UserPlus,
 } from 'lucide-react';
 import {
   CATALOG_NOTICE,
@@ -44,7 +45,9 @@ interface QuoteWorkspaceProps {
   onToggleB2bMarginOverride20: (val: boolean) => void;
   paymentRequest?: PaymentRequestState;
   customer: CustomerProfile;
+  customers?: CustomerProfile[];
   onSelectCustomer: (customerId: string) => void;
+  onOpenNewCustomer?: () => void;
   pendingUdhaar: number;
   lines: QuoteLineInput[];
   onUpdateLines: (lines: QuoteLineInput[]) => void;
@@ -74,7 +77,9 @@ export default function QuoteWorkspace({
   onToggleB2bMarginOverride20,
   paymentRequest,
   customer,
+  customers,
   onSelectCustomer,
+  onOpenNewCustomer,
   pendingUdhaar,
   lines,
   onUpdateLines,
@@ -97,7 +102,7 @@ export default function QuoteWorkspace({
   onLoadQuickDemo,
 }: QuoteWorkspaceProps) {
   const modeCatalog = getCatalogForMode(quoteMode);
-  const modeCustomers = getCustomersForMode(quoteMode);
+  const modeCustomers = customers && customers.length > 0 ? customers : getCustomersForMode(quoteMode);
   const seller = getSellerForMode(quoteMode);
   const isB2B = quoteMode === 'B2B_PROJECT';
   const upsells = getUpsellSuggestions(lines);
@@ -321,6 +326,16 @@ export default function QuoteWorkspace({
                 </option>
               ))}
             </select>
+            {onOpenNewCustomer && (
+              <button
+                type="button"
+                onClick={onOpenNewCustomer}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2.5 py-1.5 text-[11px] font-bold text-blue-800 transition hover:bg-blue-100"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                + New Customer
+              </button>
+            )}
           </div>
         </div>
 

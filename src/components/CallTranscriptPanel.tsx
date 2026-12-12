@@ -41,7 +41,31 @@ export interface CopilotFeedItem {
   detectedLanguage: 'en' | 'ta' | 'hi' | 'mixed';
   engine: 'gemini' | 'fallback';
   timestamp: string;
+  notUnderstood?: boolean;
 }
+
+const MAX_RECORDING_MS = 25_000;
+
+const QUICK_TRY_CHIPS: Record<'en' | 'ta' | 'hi', string[]> = {
+  en: [
+    'Quote for Surya: 1 3kW solar',
+    'Give 5% discount',
+    'Switch to B2B mode',
+    'Who owes?',
+  ],
+  ta: [
+    'கார்த்திக்: 2 சிசிடிவி கேமரா கொட்டேஷன்',
+    '5% டிஸ்கவுண்ட் கொடுங்க',
+    '50 மீட்டர் கேபிள் சேர்க்கவும்',
+    'யார் பாக்கி?',
+  ],
+  hi: [
+    'कावेरी फैक्ट्री: 1 इन्वर्टर बैटरी कोटेशन',
+    '5% डिस्काउंट दो',
+    'जीएसटी अलग से',
+    'किसका बाकी है?',
+  ],
+};
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -82,6 +106,8 @@ interface CallTranscriptPanelProps {
   syncedTranscript?: { text: string; id: number } | null;
   isMuted: boolean;
   onToggleMute: () => void;
+  sarvamApiKey?: string;
+  onReadAloud?: (text: string, lang: 'en' | 'ta' | 'hi' | 'mixed') => void;
   isAnalyzing: boolean;
   feed: CopilotFeedItem[];
   onRunTranscript: (text: string) => Promise<void>;
@@ -140,17 +166,23 @@ export default function CallTranscriptPanel({
   syncedTranscript,
   isMuted,
   onToggleMute,
+  sarvamApiKey,
+  onReadAloud,
   isAnalyzing,
   feed,
   onRunTranscript,
   onRunAudio,
 }: CallTranscriptPanelProps) {
+  const [inputMode, setInputMode] = useState<'sarvam' | 'wispr'>('sarvam');
   const [draft, setDraft] = useState('');
   const [interimText, setInterimText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [volumePct, setVolumePct] = useState(0);
   const [micNotice, setMicNotice] = useState<string | null>(null);
 
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const recordTimerRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -170,6 +202,10 @@ export default function CallTranscriptPanel({
   }, [syncedTranscript]);
 
   const cleanupAudioGraph = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearTimeout(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -194,7 +230,31 @@ export default function CallTranscriptPanel({
   };
 
   useEffect(() => {
-    return () => {
+    const handleSwitchInputMode = (mode: 'sarvam' | 'wispr') => {
+    setInputMode(mode);
+    if (mode === 'wispr') {
+      if (isRecording) {
+        setIsRecording(false);
+        try {
+          mediaRecorderRef.current?.stop();
+        } catch {
+          // ignore
+        }
+        cleanupAudioGraph();
+      }
+      setMicNotice(null);
+      window.setTimeout(() => textareaRef.current?.focus(), 0);
+    }
+  };
+
+  const activeChipLang: 'en' | 'ta' | 'hi' =
+    language === 'ta-IN' || detectedLanguage === 'ta'
+      ? 'ta'
+      : language === 'hi-IN' || detectedLanguage === 'hi'
+      ? 'hi'
+      : 'en';
+
+  return () => {
       cleanupAudioGraph();
     };
   }, []);
@@ -285,7 +345,10 @@ export default function CallTranscriptPanel({
       }
 
       const mimeType =
-        typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
+        typeof MediaRecorder !== 'undefined' &&
+        MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
           ? 'audio/webm'
           : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4')
           ? 'audio/mp4'
@@ -304,6 +367,14 @@ export default function CallTranscriptPanel({
       recorder.start(250);
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
+
+      // Cap recordings at 25s
+      recordTimerRef.current = window.setTimeout(() => {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          setMicNotice('25s recording limit reached — transcribing...');
+          handleStopAndRun();
+        }
+      }, MAX_RECORDING_MS);
 
       startParallelSpeechRecognition(language);
     } catch (err) {
@@ -348,24 +419,67 @@ export default function CallTranscriptPanel({
     const blob = new Blob(audioChunksRef.current, { type: mimeType });
     audioChunksRef.current = [];
 
-    if (blob.size > 0 && onRunAudio) {
+    if (blob.size > 0) {
+      // 1. Try Sarvam STT (/api/stt) first
       try {
-        const audioBase64 = await blobToBase64(blob);
-        await onRunAudio({
-          audioBase64,
-          mimeType,
-          fallbackTranscript: fallbackText,
+        setIsTranscribing(true);
+        const fd = new FormData();
+        fd.append('file', blob, mimeType.includes('mp4') ? 'recording.mp4' : 'recording.webm');
+        fd.append(
+          'language_code',
+          language === 'auto' ? 'unknown' : language
+        );
+        const sttHeaders: Record<string, string> = {};
+        if (sarvamApiKey?.trim()) {
+          sttHeaders['x-sarvam-api-key'] = sarvamApiKey.trim();
+        }
+        const sttRes = await fetch('/api/stt', {
+          method: 'POST',
+          headers: sttHeaders,
+          body: fd,
         });
-        return;
+        const sttData = (await sttRes.json()) as {
+          ok?: boolean;
+          fallback?: boolean;
+          transcript?: string;
+        };
+        if (sttData.ok && sttData.transcript) {
+          finalBufferRef.current = sttData.transcript;
+          setDraft(sttData.transcript);
+          onDetectedLanguageChange?.(detectSpokenLanguage(sttData.transcript));
+          setMicNotice('Transcript ready — review/edit and press Enter or Run Quote.');
+          textareaRef.current?.focus();
+          return;
+        }
       } catch {
-        // Fall through to transcript
+        // Fall through to Gemini audio / SpeechRecognition
+      } finally {
+        setIsTranscribing(false);
+      }
+
+      // 2. Fallback to Gemini multimodal audio
+      if (onRunAudio) {
+        try {
+          const audioBase64 = await blobToBase64(blob);
+          await onRunAudio({
+            audioBase64,
+            mimeType,
+            fallbackTranscript: fallbackText,
+          });
+          return;
+        } catch {
+          // Fall through to transcript
+        }
       }
     }
 
     if (fallbackText) {
-      await onRunTranscript(fallbackText);
+      finalBufferRef.current = fallbackText;
+      setDraft(fallbackText);
+      setMicNotice('Browser transcript ready — edit if needed and press Enter.');
+      textareaRef.current?.focus();
     } else {
-      setMicNotice('No speech detected. Speak clearly or tap one of the 3 demo samples below.');
+      setMicNotice('No speech detected. Speak clearly or tap a sample below.');
     }
   };
 
@@ -387,6 +501,30 @@ export default function CallTranscriptPanel({
     onDetectedLanguageChange?.(detectSpokenLanguage(chip.text));
     await onRunTranscript(chip.text);
   };
+
+  const handleSwitchInputMode = (mode: 'sarvam' | 'wispr') => {
+    setInputMode(mode);
+    if (mode === 'wispr') {
+      if (isRecording) {
+        setIsRecording(false);
+        try {
+          mediaRecorderRef.current?.stop();
+        } catch {
+          // ignore
+        }
+        cleanupAudioGraph();
+      }
+      setMicNotice(null);
+      window.setTimeout(() => textareaRef.current?.focus(), 0);
+    }
+  };
+
+  const activeChipLang: 'en' | 'ta' | 'hi' =
+    language === 'ta-IN' || detectedLanguage === 'ta'
+      ? 'ta'
+      : language === 'hi-IN' || detectedLanguage === 'hi'
+      ? 'hi'
+      : 'en';
 
   return (
     <section className="glass-panel flex flex-col rounded-2xl overflow-hidden">
@@ -410,61 +548,103 @@ export default function CallTranscriptPanel({
           <button
             type="button"
             onClick={onToggleMute}
-            title={isMuted ? 'Unmute voice reply' : 'Mute voice reply'}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/85 bg-white/75 px-2.5 py-1 text-xs font-medium text-slate-800 transition hover:bg-white"
+            title={isMuted ? 'Enable Voice Reply' : 'Disable Voice Reply'}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+              isMuted
+                ? 'border-white/85 bg-white/75 text-slate-700 hover:bg-white'
+                : 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+            }`}
           >
             {isMuted ? (
-              <VolumeX className="h-3.5 w-3.5 text-rose-600" />
+              <VolumeX className="h-3.5 w-3.5 text-slate-500" />
             ) : (
               <Volume2 className="h-3.5 w-3.5 text-blue-600" />
             )}
-            <span>{isMuted ? 'Muted' : 'Voice On'}</span>
+            <span>{isMuted ? 'Voice Reply: OFF' : 'Voice Reply: ON'}</span>
           </button>
         </div>
       </div>
 
       <div className="flex flex-col gap-3.5 p-4">
-        {/* Mic & Language Control Bar */}
+        {/* Input Pill: Sarvam Mic (default) | Wispr Flow */}
         <div className="glass-sub flex flex-wrap items-center justify-between gap-2 rounded-xl p-2">
-          <div className="inline-flex rounded-lg bg-white/80 p-0.5 border border-white/90">
-            {LOCALE_OPTIONS.map((opt) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Voice input mode"
+              className="inline-flex rounded-lg bg-white/85 p-0.5 border border-white/90 text-[11px] font-bold"
+            >
               <button
-                key={opt.value}
                 type="button"
-                onClick={() => onLanguageChange(opt.value)}
-                title={opt.title}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                  language === opt.value
+                onClick={() => handleSwitchInputMode('sarvam')}
+                className={`rounded-md px-2 py-1 transition ${
+                  inputMode === 'sarvam'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sarvam Mic
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchInputMode('wispr')}
+                className={`rounded-md px-2 py-1 transition ${
+                  inputMode === 'wispr'
                     ? 'bg-slate-900 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {opt.label}
+                Wispr Flow
               </button>
-            ))}
+            </div>
+
+            <div className="inline-flex rounded-lg bg-white/80 p-0.5 border border-white/90">
+              {LOCALE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onLanguageChange(opt.value)}
+                  title={opt.title}
+                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                    language === opt.value
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {!isRecording ? (
-            <button
-              type="button"
-              onClick={handleStartMic}
-              disabled={isAnalyzing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300/80 bg-red-500/15 px-3.5 py-1.5 text-xs font-semibold text-red-700 shadow-[0_4px_14px_rgba(220,38,38,0.14),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-md transition hover:bg-red-500/25 hover:border-red-400/90 active:scale-[0.98] disabled:opacity-50"
-            >
-              <Mic className="h-3.5 w-3.5 text-red-600" />
-              Start Mic
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleStopAndRun}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/70 bg-red-600/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_4px_16px_rgba(220,38,38,0.28),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-md transition hover:bg-red-600 active:scale-[0.98]"
-            >
-              <MicOff className="h-3.5 w-3.5" />
-              Stop &amp; Run
-            </button>
-          )}
+          {inputMode === 'sarvam' &&
+            (!isRecording ? (
+              <button
+                type="button"
+                onClick={handleStartMic}
+                disabled={isAnalyzing || isTranscribing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300/80 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-700 shadow-[0_4px_14px_rgba(220,38,38,0.14),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-md transition hover:bg-red-500/25 hover:border-red-400/90 active:scale-[0.98] disabled:opacity-50"
+              >
+                <Mic className="h-3.5 w-3.5 text-red-600" />
+                {isTranscribing ? 'Transcribing…' : 'Start Mic'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStopAndRun}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/70 bg-red-600/85 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_4px_16px_rgba(220,38,38,0.28),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-md transition hover:bg-red-600 active:scale-[0.98]"
+              >
+                <MicOff className="h-3.5 w-3.5" />
+                Stop &amp; Transcribe
+              </button>
+            ))}
         </div>
+
+        {inputMode === 'wispr' && (
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/80 px-3 py-2 text-xs font-medium text-blue-900">
+            Dictate directly with Wispr Flow, then press Enter
+          </div>
+        )}
 
         {/* Live Web Audio Visualizer */}
         {isRecording && (
@@ -479,7 +659,31 @@ export default function CallTranscriptPanel({
             <div className="mt-2 flex h-6 items-end gap-1" aria-hidden="true">
               {EQUALIZER_WEIGHTS.map((weight, idx) => {
                 const heightPct = Math.max(18, Math.min(100, Math.round(volumePct * weight + 14)));
-                return (
+                const handleSwitchInputMode = (mode: 'sarvam' | 'wispr') => {
+    setInputMode(mode);
+    if (mode === 'wispr') {
+      if (isRecording) {
+        setIsRecording(false);
+        try {
+          mediaRecorderRef.current?.stop();
+        } catch {
+          // ignore
+        }
+        cleanupAudioGraph();
+      }
+      setMicNotice(null);
+      window.setTimeout(() => textareaRef.current?.focus(), 0);
+    }
+  };
+
+  const activeChipLang: 'en' | 'ta' | 'hi' =
+    language === 'ta-IN' || detectedLanguage === 'ta'
+      ? 'ta'
+      : language === 'hi-IN' || detectedLanguage === 'hi'
+      ? 'hi'
+      : 'en';
+
+  return (
                   <span
                     key={idx}
                     className="flex-1 rounded-full bg-blue-600 transition-all duration-75"
@@ -500,6 +704,7 @@ export default function CallTranscriptPanel({
         {/* Editable Transcript Box */}
         <form onSubmit={handleRunManual} className="space-y-2">
           <textarea
+            ref={textareaRef}
             rows={3}
             aria-label="Spoken or typed quote command"
             value={interimText ? `${draft} ${interimText}`.trim() : draft}
@@ -513,7 +718,7 @@ export default function CallTranscriptPanel({
               }
             }}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 const combined = `${draft} ${interimText}`.trim();
                 if (combined && !isAnalyzing) {
@@ -522,11 +727,15 @@ export default function CallTranscriptPanel({
                 }
               }
             }}
-            placeholder="Speak or type in English, தமிழ், or हिन्दी…"
+            placeholder={
+              inputMode === 'wispr'
+                ? 'Dictate directly with Wispr Flow, then press Enter…'
+                : 'Speak or type in English, தமிழ், or हिन्दी…'
+            }
             className="w-full rounded-xl border border-white/85 bg-white/70 px-3 py-2.5 text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white/90 focus:outline-none"
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500">Ctrl/Cmd + Enter to run</span>
+            <span className="text-[11px] text-slate-500">Enter to run · Shift+Enter for newline</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -551,6 +760,32 @@ export default function CallTranscriptPanel({
             </div>
           </div>
         </form>
+
+        {/* Compact "Try saying" chip row for the active language */}
+        <div className="space-y-1.5 border-t border-white/70 pt-2.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-600">
+            <span className="font-semibold text-slate-800">
+              Try saying ({LANG_LABEL[activeChipLang]}):
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_TRY_CHIPS[activeChipLang].map((phrase) => (
+              <button
+                key={phrase}
+                type="button"
+                disabled={isAnalyzing}
+                onClick={() => {
+                  finalBufferRef.current = phrase;
+                  setDraft(phrase);
+                  onRunTranscript(phrase);
+                }}
+                className="rounded-full border border-white/90 bg-white/75 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-blue-300 hover:bg-white disabled:opacity-50"
+              >
+                {phrase}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* 3 Built-in Multilingual Samples */}
         <div className="space-y-2 border-t border-white/70 pt-3">
@@ -623,9 +858,44 @@ export default function CallTranscriptPanel({
                     </span>
                   </div>
                   <p className="text-slate-900 leading-snug">&ldquo;{item.spokenText}&rdquo;</p>
-                  <p className="rounded-md bg-blue-50/85 px-2 py-1 font-medium text-blue-900">
-                    {item.replyText}
-                  </p>
+                  <div className="flex items-start justify-between gap-2 rounded-md bg-blue-50/85 px-2 py-1 font-medium text-blue-900">
+                    <span>{item.replyText}</span>
+                    {onReadAloud && (
+                      <button
+                        type="button"
+                        onClick={() => onReadAloud(item.replyText, item.detectedLanguage)}
+                        title="Read Aloud"
+                        className="shrink-0 inline-flex items-center gap-1 rounded border border-blue-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50"
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        Read Aloud
+                      </button>
+                    )}
+                  </div>
+                  {item.notUnderstood && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {QUICK_TRY_CHIPS[
+                        item.detectedLanguage === 'ta'
+                          ? 'ta'
+                          : item.detectedLanguage === 'hi'
+                          ? 'hi'
+                          : 'en'
+                      ].map((ex) => (
+                        <button
+                          key={ex}
+                          type="button"
+                          onClick={() => {
+                            finalBufferRef.current = ex;
+                            setDraft(ex);
+                            onRunTranscript(ex);
+                          }}
+                          className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-100"
+                        >
+                          {ex}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))
             )}
