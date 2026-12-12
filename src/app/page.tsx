@@ -76,6 +76,10 @@ import KhataLedger from '@/components/KhataLedger';
 import SimulatedWhatsApp from '@/components/SimulatedWhatsApp';
 import DealLifecyclePanel from '@/components/DealLifecyclePanel';
 import GlassTabBar from '@/components/GlassTabBar';
+import ApiKeysModal, {
+  SESSION_GEMINI_KEY_STORAGE,
+  SESSION_SARVAM_KEY_STORAGE,
+} from '@/components/ApiKeysModal';
 
 interface AnalyzeApiResponse {
   parsed: ParsedSpeechResult;
@@ -88,6 +92,9 @@ interface QuoteSnapshot {
   customerId: string;
   lines: QuoteLineInput[];
   extraExpenses: number;
+  taxInclusive: boolean;
+  discountPct: number | null;
+  discountAmount: number | null;
   finalTotal: number | null;
   advisoryOffer: { amount: number; includesGst: boolean } | null;
 }
@@ -117,6 +124,14 @@ export default function HomePage() {
   const [selectedCustomerId, setSelectedCustomerId] = useState(SEED_CUSTOMERS[0].id);
   const [lines, setLines] = useState<QuoteLineInput[]>([]);
   const [extraExpenses, setExtraExpenses] = useState(0);
+  const [taxInclusive, setTaxInclusive] = useState(true);
+  const [discountPct, setDiscountPct] = useState<number | null>(null);
+  const [discountAmount, setDiscountAmount] = useState<number | null>(null);
+  const [whatIfDiscount, setWhatIfDiscount] = useState<{
+    pct?: number;
+    amount?: number;
+    label: string;
+  } | null>(null);
   const [finalTotal, setFinalTotal] = useState<number | null>(null);
   const [advisoryOffer, setAdvisoryOffer] = useState<{
     amount: number;
@@ -138,6 +153,8 @@ export default function HomePage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [quoteSeq, setQuoteSeq] = useState(101);
   const [sessionApiKey, setSessionApiKey] = useState('');
+  const [sessionSarvamKey, setSessionSarvamKey] = useState('');
+  const [apiKeysModalOpen, setApiKeysModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -167,6 +184,14 @@ export default function HomePage() {
   const dealsRef = useRef<Deal[]>([]);
 
   useEffect(() => {
+    try {
+      const gKey = window.sessionStorage.getItem(SESSION_GEMINI_KEY_STORAGE) ?? '';
+      const sKey = window.sessionStorage.getItem(SESSION_SARVAM_KEY_STORAGE) ?? '';
+      if (gKey) setSessionApiKey(gKey);
+      if (sKey) setSessionSarvamKey(sKey);
+    } catch {
+      // Ignore sessionStorage errors
+    }
     setLedgerEntries(loadLedgerEntries());
     setSavedQuotes(loadSavedQuotes());
     setRateOverrides(loadRateOverrides());
@@ -181,6 +206,9 @@ export default function HomePage() {
       setSelectedCustomerId(active.customer.id);
       setLines(active.lines);
       setExtraExpenses(active.extraExpenses);
+      setTaxInclusive(active.taxInclusive ?? true);
+      setDiscountPct(active.discountPct ?? null);
+      setDiscountAmount(active.discountAmount ?? null);
       setFinalTotal(active.finalTotal);
     }
   }, []);
@@ -216,12 +244,40 @@ export default function HomePage() {
         lines,
         customer: selectedCustomer,
         extraExpenses,
+        taxInclusive,
+        discountPct,
+        discountAmount,
         finalTotal,
         advisoryOffer,
         catalogLookup,
       }),
-    [lines, selectedCustomer, extraExpenses, finalTotal, advisoryOffer, catalogLookup]
+    [
+      lines,
+      selectedCustomer,
+      extraExpenses,
+      taxInclusive,
+      discountPct,
+      discountAmount,
+      finalTotal,
+      advisoryOffer,
+      catalogLookup,
+    ]
   );
+
+  const whatIfEvaluation = useMemo(() => {
+    if (!whatIfDiscount) return null;
+    return evaluateQuote({
+      lines,
+      customer: selectedCustomer,
+      extraExpenses,
+      taxInclusive,
+      discountPct: whatIfDiscount.pct ?? null,
+      discountAmount: whatIfDiscount.amount ?? null,
+      finalTotal: null,
+      advisoryOffer: null,
+      catalogLookup,
+    });
+  }, [whatIfDiscount, lines, selectedCustomer, extraExpenses, taxInclusive, catalogLookup]);
 
   const staleItems = useMemo(
     () => getStaleItemsInQuote(lines, rateOverrides),
@@ -269,11 +325,23 @@ export default function HomePage() {
         customerId: selectedCustomerId,
         lines,
         extraExpenses,
+        taxInclusive,
+        discountPct,
+        discountAmount,
         finalTotal,
         advisoryOffer,
       },
     ]);
-  }, [selectedCustomerId, lines, extraExpenses, finalTotal, advisoryOffer]);
+  }, [
+    selectedCustomerId,
+    lines,
+    extraExpenses,
+    taxInclusive,
+    discountPct,
+    discountAmount,
+    finalTotal,
+    advisoryOffer,
+  ]);
 
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return false;
@@ -282,6 +350,10 @@ export default function HomePage() {
     setSelectedCustomerId(prev.customerId);
     setLines(prev.lines);
     setExtraExpenses(prev.extraExpenses);
+    setTaxInclusive(prev.taxInclusive);
+    setDiscountPct(prev.discountPct);
+    setDiscountAmount(prev.discountAmount);
+    setWhatIfDiscount(null);
     setFinalTotal(prev.finalTotal);
     setAdvisoryOffer(prev.advisoryOffer);
     return true;
@@ -335,6 +407,9 @@ export default function HomePage() {
       customer: selectedCustomer,
       quoteNumber,
       status: 'DRAFT',
+      taxInclusive,
+      discountPct,
+      discountAmount,
       lines,
       evaluatedLines: evaluation.lines,
       extraExpenses,
@@ -396,6 +471,9 @@ export default function HomePage() {
     quoteNumber,
     lines,
     extraExpenses,
+    taxInclusive,
+    discountPct,
+    discountAmount,
     finalTotal,
     qrDataUrl,
     persistDeal,
@@ -638,20 +716,26 @@ export default function HomePage() {
       let nextCustomer = selectedCustomer;
       let nextLines = [...lines];
       let nextExtra = extraExpenses;
+      let nextTaxInclusive = taxInclusive;
+      let nextDiscountPct = discountPct;
+      let nextDiscountAmount = discountAmount;
       let nextFinal = finalTotal;
       let nextAdvisory = advisoryOffer;
       let missingPrompt: string | null = null;
       let hasCheckMargin = false;
       let checkMarginAmount: number | undefined;
-      let gstIncludedPref = true;
+      let gstIncludedPref = taxInclusive;
       const interpParts: string[] = [];
 
       const hasCreateQuote = cmds.some((c) => c.type === 'create_quote');
       if (hasCreateQuote) {
         nextLines = [];
         nextExtra = 0;
+        nextDiscountPct = null;
+        nextDiscountAmount = null;
         nextFinal = null;
         nextAdvisory = null;
+        setWhatIfDiscount(null);
         setIsPreview(false);
         setAppliedInterpretation(null);
       }
@@ -737,15 +821,50 @@ export default function HomePage() {
 
         if (cmd.type === 'gst_extra') {
           gstIncludedPref = false;
+          nextTaxInclusive = false;
           interpParts.push('GST extra');
         }
-        if (cmd.type === 'gst_included') gstIncludedPref = true;
+        if (cmd.type === 'gst_included') {
+          gstIncludedPref = true;
+          nextTaxInclusive = true;
+          interpParts.push('GST included');
+        }
+        if (cmd.type === 'apply_discount') {
+          if (cmd.what_if) {
+            if (cmd.requested_discount_pct !== undefined) {
+              setWhatIfDiscount({
+                pct: cmd.requested_discount_pct,
+                label: `What-if ${cmd.requested_discount_pct}% discount`,
+              });
+            } else if (cmd.requested_discount_amount !== undefined) {
+              setWhatIfDiscount({
+                amount: cmd.requested_discount_amount,
+                label: `What-if ${formatINR(cmd.requested_discount_amount, 0)} discount`,
+              });
+            }
+          } else {
+            setWhatIfDiscount(null);
+            if (cmd.requested_discount_pct !== undefined) {
+              nextDiscountPct = cmd.requested_discount_pct;
+              nextDiscountAmount = null;
+              nextFinal = null;
+              interpParts.push(`${cmd.requested_discount_pct}% discount`);
+            } else if (cmd.requested_discount_amount !== undefined) {
+              nextDiscountAmount = cmd.requested_discount_amount;
+              nextDiscountPct = null;
+              nextFinal = null;
+              interpParts.push(`${formatINR(cmd.requested_discount_amount, 0)} discount`);
+            }
+          }
+        }
         if (cmd.type === 'check_margin') {
           hasCheckMargin = true;
           if (cmd.amount !== undefined) checkMarginAmount = cmd.amount;
         }
         if (cmd.type === 'set_final_price' && cmd.amount !== undefined) {
           nextFinal = cmd.amount;
+          nextDiscountPct = null;
+          nextDiscountAmount = null;
           interpParts.push(`final price ₹${cmd.amount.toLocaleString('en-IN')}`);
         }
       }
@@ -761,6 +880,9 @@ export default function HomePage() {
       setPendingMissingPrompt(missingPrompt);
       setLines(nextLines);
       setExtraExpenses(nextExtra);
+      setTaxInclusive(nextTaxInclusive);
+      setDiscountPct(nextDiscountPct);
+      setDiscountAmount(nextDiscountAmount);
       setFinalTotal(nextFinal);
       setAdvisoryOffer(nextAdvisory);
 
@@ -768,6 +890,9 @@ export default function HomePage() {
         lines: nextLines,
         customer: nextCustomer,
         extraExpenses: nextExtra,
+        taxInclusive: nextTaxInclusive,
+        discountPct: nextDiscountPct,
+        discountAmount: nextDiscountAmount,
         finalTotal: nextFinal,
         advisoryOffer: nextAdvisory,
         catalogLookup,
@@ -796,6 +921,9 @@ export default function HomePage() {
       staleItems,
       ledgerEntries,
       extraExpenses,
+      taxInclusive,
+      discountPct,
+      discountAmount,
       finalTotal,
       advisoryOffer,
       catalogLookup,
@@ -873,6 +1001,8 @@ export default function HomePage() {
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (sessionApiKey.trim()) headers['x-gemini-api-key'] = sessionApiKey.trim();
+        if (sessionSarvamKey.trim()) headers['x-sarvam-api-key'] = sessionSarvamKey.trim();
+        if (sessionSarvamKey.trim()) headers['x-sarvam-api-key'] = sessionSarvamKey.trim();
 
         const res = await fetch('/api/analyze', {
           method: 'POST',
@@ -905,6 +1035,7 @@ export default function HomePage() {
       staleItems,
       selectedCustomer,
       sessionApiKey,
+      sessionSarvamKey,
       speakReply,
       handleRecordAdvance,
       handleCreateInvoice,
@@ -923,6 +1054,8 @@ export default function HomePage() {
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (sessionApiKey.trim()) headers['x-gemini-api-key'] = sessionApiKey.trim();
+        if (sessionSarvamKey.trim()) headers['x-sarvam-api-key'] = sessionSarvamKey.trim();
+        if (sessionSarvamKey.trim()) headers['x-sarvam-api-key'] = sessionSarvamKey.trim();
 
         const res = await fetch('/api/analyze', {
           method: 'POST',
@@ -970,6 +1103,7 @@ export default function HomePage() {
     },
     [
       sessionApiKey,
+      sessionSarvamKey,
       selectedCustomerId,
       lines.length,
       staleItems,
@@ -985,6 +1119,10 @@ export default function HomePage() {
     setRateOverrides({});
     setLines([]);
     setExtraExpenses(0);
+    setTaxInclusive(true);
+    setDiscountPct(null);
+    setDiscountAmount(null);
+    setWhatIfDiscount(null);
     setFinalTotal(null);
     setAdvisoryOffer(null);
     setFeed([]);
@@ -1038,7 +1176,25 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div ref={menuRef} className="relative">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setApiKeysModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/85 bg-white/60 px-3 py-2 text-xs font-semibold text-slate-800 shadow-[0_4px_16px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-xl transition hover:bg-white/85"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  sessionApiKey || sessionSarvamKey ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+              <KeyRound className="h-3.5 w-3.5 text-blue-600" />
+              <span>API Keys</span>
+            </button>
+
+            <div ref={menuRef} className="relative">
             <button
               type="button"
               aria-expanded={menuOpen}
@@ -1089,53 +1245,36 @@ export default function HomePage() {
                   </p>
                 </div>
 
-                {/* Session-only Gemini API Key */}
+                {/* Session API Keys (opens centered accessible modal) */}
                 <div className="glass-sub mt-3 rounded-xl p-3">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label
-                      htmlFor="menu-gemini-key"
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900"
-                    >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
                       <KeyRound className="h-3.5 w-3.5 text-blue-600" />
-                      Session Gemini API Key
-                    </label>
-                    {sessionApiKey ? (
-                      <span className="rounded-full border border-blue-200/80 bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-700 backdrop-blur-md">
-                        Key Set
-                      </span>
-                    ) : engineMode === 'fallback' ? (
-                      <span className="rounded-full border border-amber-300/80 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-900 backdrop-blur-md">
-                        Key not set
-                      </span>
-                    ) : null}
+                      Session API Keys
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        sessionApiKey || sessionSarvamKey
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-amber-300/80 bg-amber-500/15 text-amber-900'
+                      }`}
+                    >
+                      {sessionApiKey || sessionSarvamKey ? 'Set' : 'Not set'}
+                    </span>
                   </div>
-                  <p className="text-[11px] text-slate-700 mb-2 leading-snug">
-                    Kept only in memory for this tab; never saved to disk or repo.
+                  <p className="mt-1 text-[11px] text-slate-700 leading-snug">
+                    Stored only in sessionStorage for this tab.
                   </p>
-                  <input
-                    id="menu-gemini-key"
-                    type="password"
-                    value={sessionApiKey}
-                    onChange={(e) => setSessionApiKey(e.target.value)}
-                    placeholder="AIza..."
-                    className="w-full rounded-lg border border-white/85 bg-white/55 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 backdrop-blur-md focus:border-blue-500 focus:bg-white/80 focus:outline-none"
-                  />
-                  <div className="mt-2.5 flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setSessionApiKey('')}
-                      className="rounded-lg border border-white/80 bg-white/50 px-2.5 py-1 text-xs font-medium text-slate-700 backdrop-blur-md transition hover:bg-white/80"
-                    >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMenuOpen(false)}
-                      className="rounded-lg border border-blue-400/60 bg-blue-600/85 px-3 py-1 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.25),inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-md transition hover:bg-blue-600"
-                    >
-                      Done
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setApiKeysModalOpen(true);
+                    }}
+                    className="mt-2 w-full rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+                  >
+                    Manage API Keys
+                  </button>
                 </div>
 
                 {/* Workspace Actions */}
@@ -1166,6 +1305,7 @@ export default function HomePage() {
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       </header>
@@ -1225,10 +1365,23 @@ export default function HomePage() {
             evaluation={evaluation}
             staleItems={staleItems}
             appliedInterpretation={appliedInterpretation}
+            whatIfEvaluation={whatIfEvaluation}
+            whatIfLabel={whatIfDiscount?.label ?? null}
+            onClearWhatIf={() => setWhatIfDiscount(null)}
+            onApplySafeCounter={(_pct, maxSafeAmt) => {
+              pushUndoSnapshot();
+              setWhatIfDiscount(null);
+              setFinalTotal(null);
+              setDiscountPct(null);
+              setDiscountAmount(maxSafeAmt);
+            }}
             onRateDecision={applyRateDecision}
             onUpdateAllStaleRates={handleUpdateAllStaleRates}
             onApplyCounterOffer={(amt) => {
               pushUndoSnapshot();
+              setWhatIfDiscount(null);
+              setDiscountPct(null);
+              setDiscountAmount(null);
               setFinalTotal(amt);
             }}
           />
@@ -1277,6 +1430,20 @@ export default function HomePage() {
               onUpdateLines={setLines}
               extraExpenses={extraExpenses}
               onUpdateExtraExpenses={setExtraExpenses}
+              taxInclusive={taxInclusive}
+              onToggleTaxInclusive={(inc) => {
+                pushUndoSnapshot();
+                setTaxInclusive(inc);
+              }}
+              discountPct={discountPct}
+              discountAmount={discountAmount}
+              onUpdateDiscount={({ pct, amount }) => {
+                pushUndoSnapshot();
+                setWhatIfDiscount(null);
+                setFinalTotal(null);
+                setDiscountPct(pct);
+                setDiscountAmount(amount);
+              }}
               finalTotal={finalTotal}
               onClearFinalTotal={() => setFinalTotal(null)}
               onSetFinalTotal={(amt) => {
@@ -1361,6 +1528,47 @@ export default function HomePage() {
           )}
         </div>
       </main>
+
+      <ApiKeysModal
+        open={apiKeysModalOpen}
+        geminiKey={sessionApiKey}
+        sarvamKey={sessionSarvamKey}
+        onChangeGeminiKey={(val) => {
+          setSessionApiKey(val);
+          try {
+            if (val.trim()) {
+              window.sessionStorage.setItem(SESSION_GEMINI_KEY_STORAGE, val);
+            } else {
+              window.sessionStorage.removeItem(SESSION_GEMINI_KEY_STORAGE);
+            }
+          } catch {
+            // Ignore sessionStorage errors
+          }
+        }}
+        onChangeSarvamKey={(val) => {
+          setSessionSarvamKey(val);
+          try {
+            if (val.trim()) {
+              window.sessionStorage.setItem(SESSION_SARVAM_KEY_STORAGE, val);
+            } else {
+              window.sessionStorage.removeItem(SESSION_SARVAM_KEY_STORAGE);
+            }
+          } catch {
+            // Ignore sessionStorage errors
+          }
+        }}
+        onClearKeys={() => {
+          setSessionApiKey('');
+          setSessionSarvamKey('');
+          try {
+            window.sessionStorage.removeItem(SESSION_GEMINI_KEY_STORAGE);
+            window.sessionStorage.removeItem(SESSION_SARVAM_KEY_STORAGE);
+          } catch {
+            // Ignore sessionStorage errors
+          }
+        }}
+        onClose={() => setApiKeysModalOpen(false)}
+      />
     </div>
   );
 }

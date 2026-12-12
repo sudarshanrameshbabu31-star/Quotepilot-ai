@@ -12,10 +12,31 @@ import {
   ParsedSpeechResult,
 } from '@/lib/marginEngine';
 
+export const runtime = 'nodejs';
+export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_TIMEOUT_MS = 12000;
+
+// Best-effort per-IP rate limiting when using server env key (no session key provided)
+const ENV_KEY_RATE_LIMIT_WINDOW_MS = 60_000;
+const ENV_KEY_RATE_LIMIT_MAX = 20;
+const ipRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkEnvKeyRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = ipRateMap.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    ipRateMap.set(ip, { count: 1, resetAt: now + ENV_KEY_RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= ENV_KEY_RATE_LIMIT_MAX) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
 
 interface AnalyzeRequestBody {
   transcript?: string;
@@ -37,6 +58,7 @@ const VALID_COMMANDS = new Set<CommandType>([
   'gst_included',
   'check_margin',
   'set_final_price',
+  'apply_discount',
   'rate_update',
   'who_owes',
   'undo',
@@ -72,6 +94,9 @@ const GEMINI_RESPONSE_SCHEMA = {
           },
           amount: { type: 'NUMBER' },
           percent: { type: 'NUMBER' },
+          requested_discount_pct: { type: 'NUMBER' },
+          requested_discount_amount: { type: 'NUMBER' },
+          what_if: { type: 'BOOLEAN' },
           rateDirection: {
             type: 'STRING',
             enum: ['same', 'up', 'down'],
@@ -128,6 +153,23 @@ function sanitizeGeminiResponse(
     }
     if (typeof c.percent === 'number' && Number.isFinite(c.percent)) {
       cmd.percent = c.percent;
+    }
+    if (
+      typeof c.requested_discount_pct === 'number' &&
+      Number.isFinite(c.requested_discount_pct) &&
+      c.requested_discount_pct >= 0
+    ) {
+      cmd.requested_discount_pct = c.requested_discount_pct;
+    }
+    if (
+      typeof c.requested_discount_amount === 'number' &&
+      Number.isFinite(c.requested_discount_amount) &&
+      c.requested_discount_amount >= 0
+    ) {
+      cmd.requested_discount_amount = c.requested_discount_amount;
+    }
+    if (typeof c.what_if === 'boolean') {
+      cmd.what_if = c.what_if;
     }
     if (c.rateDirection === 'same' || c.rateDirection === 'up' || c.rateDirection === 'down') {
       cmd.rateDirection = c.rateDirection;
@@ -213,10 +255,9 @@ export async function POST(req: NextRequest) {
   const fallbackParsed = parseCommandsWithFallback(transcript, body.context);
   fallbackParsed.detectedLanguage = detectSpokenLanguage(transcript);
 
-  const apiKey =
-    process.env.GEMINI_API_KEY?.trim() ||
-    req.headers.get('x-gemini-api-key')?.trim() ||
-    '';
+  const headerKey = req.headers.get('x-gemini-api-key')?.trim() || '';
+  const envKey = process.env.GEMINI_API_KEY?.trim() || '';
+  const apiKey = headerKey || envKey;
 
   if (!apiKey) {
     return NextResponse.json(
@@ -228,6 +269,24 @@ export async function POST(req: NextRequest) {
       },
       { status: 200 }
     );
+  }
+
+  if (!headerKey && envKey) {
+    const clientIp =
+      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      req.headers.get('x-real-ip')?.trim() ||
+      'unknown';
+    if (!checkEnvKeyRateLimit(clientIp)) {
+      return NextResponse.json(
+        {
+          parsed: fallbackParsed,
+          transcript,
+          engine: 'fallback',
+          reason: 'rate_limited_fallback',
+        },
+        { status: 200 }
+      );
+    }
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;

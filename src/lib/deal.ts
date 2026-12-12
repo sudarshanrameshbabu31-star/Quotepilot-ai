@@ -55,6 +55,9 @@ export interface Deal {
 
   // Quote phase
   quoteNumber: string;
+  taxInclusive: boolean;
+  discountPct?: number | null;
+  discountAmount?: number | null;
   lines: QuoteLineInput[];
   evaluatedLines: EvaluatedLine[];
   extraExpenses: number;
@@ -88,6 +91,7 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
   return {
     id: `deal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     status: 'DRAFT',
+    taxInclusive: true,
     lines: [],
     evaluatedLines: [],
     extraExpenses: 0,

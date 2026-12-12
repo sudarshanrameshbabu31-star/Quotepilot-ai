@@ -44,7 +44,7 @@ export const DEMO_COMPANY = {
 } as const;
 
 export const CATALOG_NOTICE =
-  'Demo MVP catalog (database sync in Round 3) · Verify GST with CA';
+  'Demo MVP catalog (database sync in Round 3) · Verify HSN/GST with your CA';
 
 export const TRADE_LABELS: Record<TradeTag, string> = {
   solar: 'Solar EPC',

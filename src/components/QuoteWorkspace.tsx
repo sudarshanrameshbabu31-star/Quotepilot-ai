@@ -36,6 +36,11 @@ interface QuoteWorkspaceProps {
   onUpdateLines: (lines: QuoteLineInput[]) => void;
   extraExpenses: number;
   onUpdateExtraExpenses: (amount: number) => void;
+  taxInclusive: boolean;
+  onToggleTaxInclusive: (inclusive: boolean) => void;
+  discountPct: number | null;
+  discountAmount: number | null;
+  onUpdateDiscount: (opts: { pct: number | null; amount: number | null }) => void;
   finalTotal: number | null;
   onClearFinalTotal: () => void;
   onSetFinalTotal: (amount: number) => void;
@@ -56,6 +61,11 @@ export default function QuoteWorkspace({
   onUpdateLines,
   extraExpenses,
   onUpdateExtraExpenses,
+  taxInclusive,
+  onToggleTaxInclusive,
+  discountPct,
+  discountAmount,
+  onUpdateDiscount,
   finalTotal,
   onClearFinalTotal,
   onSetFinalTotal,
@@ -69,6 +79,8 @@ export default function QuoteWorkspace({
 }: QuoteWorkspaceProps) {
   const [selectedSku, setSelectedSku] = useState(CATALOG[0].sku);
   const [finalPriceDraft, setFinalPriceDraft] = useState('');
+  const [discountDraft, setDiscountDraft] = useState('');
+  const [discountMode, setDiscountMode] = useState<'pct' | 'amt'>('pct');
   const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
@@ -186,18 +198,49 @@ export default function QuoteWorkspace({
               Demo rules. Real place-of-supply rules vary.
             </p>
           </div>
-          <select
-            aria-label="Select customer"
-            value={customer.id}
-            onChange={(e) => onSelectCustomer(e.target.value)}
-            className="rounded-lg border border-white/90 bg-white/75 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
-          >
-            {SEED_CUSTOMERS.map((c) => (
-              <option key={c.id} value={c.id}>
-                {formatCustomerLabel(c)}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Compact GST Included / Excluded toggle */}
+            <div
+              role="group"
+              aria-label="GST pricing mode"
+              className="inline-flex rounded-lg border border-white/90 bg-white/75 p-0.5 text-[11px] font-semibold"
+            >
+              <button
+                type="button"
+                onClick={() => onToggleTaxInclusive(true)}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  taxInclusive
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                GST Included
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleTaxInclusive(false)}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  !taxInclusive
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                GST Excluded
+              </button>
+            </div>
+            <select
+              aria-label="Select customer"
+              value={customer.id}
+              onChange={(e) => onSelectCustomer(e.target.value)}
+              className="rounded-lg border border-white/90 bg-white/75 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+            >
+              {SEED_CUSTOMERS.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {formatCustomerLabel(c)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
@@ -385,6 +428,16 @@ export default function QuoteWorkspace({
                             </span>
                           )}
                         </div>
+                        {line.includedItemsText && (
+                          <div className="mt-1 text-[11px] text-slate-700">
+                            <span className="font-semibold">Includes:</span> {line.includedItemsText}
+                          </div>
+                        )}
+                        {line.extraChargesNote && (
+                          <div className="mt-0.5 text-[10px] font-medium text-amber-800">
+                            Note: {line.extraChargesNote}
+                          </div>
+                        )}
                         {line.solarSplit && (
                           <div className="mt-1.5 rounded-md border border-sky-200/80 bg-sky-50/80 px-2 py-1 text-[10px] text-sky-900 tabular-nums">
                             Turnkey GST split: 70% goods ({formatINR(line.solarSplit.goodsTaxable, 0)} @ 5% ={' '}
@@ -517,6 +570,63 @@ export default function QuoteWorkspace({
                   />
                 </div>
 
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex rounded-md border border-slate-200/90 bg-white/85 p-0.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountMode('pct')}
+                      className={`rounded px-1.5 py-0.5 ${
+                        discountMode === 'pct' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountMode('amt')}
+                      className={`rounded px-1.5 py-0.5 ${
+                        discountMode === 'amt' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      ₹
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder={discountMode === 'pct' ? 'Discount %' : 'Discount ₹'}
+                    value={discountDraft}
+                    onChange={(e) => setDiscountDraft(e.target.value)}
+                    className="w-28 rounded-md border border-slate-200/90 bg-white/85 px-2.5 py-1 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = parseFloat(discountDraft);
+                      if (Number.isFinite(val) && val > 0) {
+                        onUpdateDiscount(
+                          discountMode === 'pct'
+                            ? { pct: val, amount: null }
+                            : { pct: null, amount: val }
+                        );
+                        setDiscountDraft('');
+                      }
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white/90 px-2.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white"
+                  >
+                    Apply Discount
+                  </button>
+                  {(discountPct || discountAmount) && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateDiscount({ pct: null, amount: null })}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
                 <div className="flex items-center gap-1.5">
                   <input
                     type="number"
@@ -578,6 +688,12 @@ export default function QuoteWorkspace({
 
                 <div className="glass-sub flex flex-col justify-between gap-3 rounded-xl p-3.5 md:col-span-6">
                   <div className="space-y-1.5 text-xs tabular-nums">
+                    {evaluation.discountAmountApplied > 0 && (
+                      <div className="flex justify-between text-emerald-700 font-medium">
+                        <span>Discount ({evaluation.discountPctApplied.toFixed(1)}%)</span>
+                        <span>-₹{evaluation.discountAmountApplied.toFixed(2)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-slate-600">
                       <span>Taxable Value (Excl. GST)</span>
                       <span className="font-medium text-slate-900">

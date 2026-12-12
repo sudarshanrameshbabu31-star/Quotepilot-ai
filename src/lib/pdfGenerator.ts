@@ -141,6 +141,21 @@ function buildPdfDoc(params: {
     doc.text(line.lineTotal.toFixed(2), pageWidth - 46, y, { align: 'right' });
 
     y += Math.max(14, wrapped.length * 11 + 3);
+    if (line.includedItemsText || line.extraChargesNote) {
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      const bundleText = [
+        line.includedItemsText ? `Includes: ${line.includedItemsText}` : '',
+        line.extraChargesNote ? `Note: ${line.extraChargesNote}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      const bundleWrapped = doc.splitTextToSize(bundleText, 220);
+      doc.text(bundleWrapped, 46, y);
+      y += bundleWrapped.length * 10 + 2;
+      doc.setFontSize(8.5);
+      doc.setTextColor(51, 65, 85);
+    }
     if (line.solarSplit) {
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
@@ -193,6 +208,17 @@ function buildPdfDoc(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(51, 65, 85);
+  if (evaluation.discountAmountApplied > 0) {
+    doc.text(
+      `Discount Applied (${evaluation.discountPctApplied.toFixed(1)}%):`,
+      totalsX,
+      y
+    );
+    doc.text(`- ${pdfCurrency(evaluation.discountAmountApplied)}`, valX, y, {
+      align: 'right',
+    });
+    y += 14;
+  }
   doc.text('Taxable Value (Excl. GST):', totalsX, y);
   doc.text(pdfCurrency(evaluation.taxableTotal), valX, y, { align: 'right' });
   y += 14;

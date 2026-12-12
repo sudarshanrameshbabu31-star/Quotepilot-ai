@@ -381,6 +381,40 @@ export function parseCommandsWithFallback(
     });
   }
 
+  // 10b. Discount & What-if discount: "Give 5% discount", "Give Rs 2,000 discount", "What if I give 4%?"
+  const isWhatIf = /\bwhat\s+if\b/i.test(lower);
+  const discPctMatch =
+    clean.match(/(?:give|apply|offer|with)?\s*(\d+(?:\.\d+)?)\s*%(?:\s*(?:discount|off)\b)?/i) ??
+    clean.match(/\bdiscount\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*%/i);
+  const discAmtMatch =
+    clean.match(
+      /(?:give|apply|offer)?\s*(?:rs\.?|₹)\s*([0-9][0-9,]{1,8})\s*(?:discount|off)\b/i
+    ) ??
+    clean.match(
+      /\bdiscount\s+(?:of\s+)?(?:rs\.?|₹)?\s*([0-9][0-9,]{1,8})\b/i
+    );
+
+  if (
+    discAmtMatch &&
+    (/\bdiscount\b/i.test(lower) || isWhatIf || /\boff\b/i.test(lower))
+  ) {
+    commands.push({
+      type: 'apply_discount',
+      requested_discount_amount: parseNumber(discAmtMatch[1]),
+      ...(isWhatIf ? { what_if: true } : {}),
+    });
+  } else if (
+    discPctMatch &&
+    (/\bdiscount\b/i.test(lower) || isWhatIf || /\boff\b/i.test(lower)) &&
+    !/\b(?:margin|markup|profit)\b/i.test(lower)
+  ) {
+    commands.push({
+      type: 'apply_discount',
+      requested_discount_pct: parseFloat(discPctMatch[1]),
+      ...(isWhatIf ? { what_if: true } : {}),
+    });
+  }
+
   // 11. GST extra / GST included (EN + TA + HI)
   if (/\b(?:gst\s+extra|plus\s+gst|\+\s*gst|excluding\s+gst)\b/i.test(lower)) {
     commands.push({ type: 'gst_extra' });

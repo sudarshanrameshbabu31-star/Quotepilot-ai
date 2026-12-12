@@ -80,6 +80,7 @@ const checkCmd1 = parsed1.commands.find((c) => c.type === 'check_margin');
 const eval1 = evaluateQuote({
   lines: lines1,
   customer: cust1,
+  taxInclusive: false,
   advisoryOffer: checkCmd1?.amount
     ? { amount: checkCmd1.amount, includesGst: true }
     : undefined,
@@ -114,7 +115,7 @@ const speech2 =
 const parsed2 = parseCommandsWithFallback(speech2);
 const cust2 = matchCustomers(parsed2.commands.find((c) => c.customerQuery)?.customerQuery)[0] ?? SEED_CUSTOMERS[1];
 const lines2 = buildLinesFromParsed(parsed2.commands);
-const eval2 = evaluateQuote({ lines: lines2, customer: cust2 });
+const eval2 = evaluateQuote({ lines: lines2, customer: cust2, taxInclusive: false });
 
 console.log(`\n  Input: "${speech2}"`);
 console.log(`  Detected: ${parsed2.detectedLanguage} | Customer: ${cust2.name} (${cust2.area})`);
@@ -144,6 +145,7 @@ const checkCmd3 = parsed3.commands.find((c) => c.type === 'check_margin');
 const eval3 = evaluateQuote({
   lines: lines3,
   customer: cust3,
+  taxInclusive: false,
   advisoryOffer: checkCmd3?.amount
     ? { amount: checkCmd3.amount, includesGst: true }
     : undefined,
@@ -167,7 +169,7 @@ if (eval3.marginCheckAdvisory) {
 hr('SCENARIO 4 — 40% Advance → Variation → Invoice Balance Due (Kaveri)');
 
 const lockedTotal = 100000;
-const eval4 = evaluateQuote({ lines: lines3, customer: cust3, finalTotal: lockedTotal });
+const eval4 = evaluateQuote({ lines: lines3, customer: cust3, taxInclusive: false, finalTotal: lockedTotal });
 const deal = makeDeal({
   customer: cust3,
   quoteNumber: 'BQ-101',
@@ -202,6 +204,104 @@ kv('40% Advance Received', formatINR(deal.advanceReceived, 2));
 kv('Variation (20m Cable incl. GST)', formatINR(varAmt, 2));
 kv('Balance Due (60% + variation)', formatINR(balanceDue, 2));
 
+// ─── SCENARIO 5 (A6a): Zero Double GST & Inclusive/Exclusive + Bundles ──────
+hr('SCENARIO 5 (A6a) — Zero Double GST + Inclusive Default + Bundle Line');
+
+function assert(cond: boolean, msg: string) {
+  if (!cond) {
+    throw new Error(`ASSERTION FAILED: ${msg}`);
+  }
+}
+
+const cctvLine: QuoteLineInput = {
+  id: 'bundle-1',
+  sku: 'CCTV-SWB',
+  name: '4 CCTV Cameras + 5mm Wire Bundle',
+  qty: 1,
+  unit: 'Set',
+  materialCost: 14000,
+  labourCost: 0,
+  otherCost: 0,
+  sellPrice: 20000,
+  includedItemsText: '4 CCTV Cameras + 5mm Wire Bundle',
+  extraChargesNote: 'excess wire length charged extra',
+};
+
+const evalInc20k = evaluateQuote({ lines: [cctvLine], customer: cust1 });
+assert(evalInc20k.taxInclusive === true, 'taxInclusive should default to true');
+assert(evalInc20k.taxableTotal === 16949.15, `20k inclusive taxable expected 16949.15, got ${evalInc20k.taxableTotal}`);
+assert(evalInc20k.totalGst === 3050.85, `20k inclusive GST expected 3050.85, got ${evalInc20k.totalGst}`);
+assert(evalInc20k.grandTotal === 20000.0, `20k inclusive grandTotal expected 20000.00, got ${evalInc20k.grandTotal}`);
+assert(evalInc20k.lines[0].includedItemsText === '4 CCTV Cameras + 5mm Wire Bundle', 'bundle includedItemsText preserved');
+
+const evalExc20k = evaluateQuote({ lines: [cctvLine], customer: cust1, taxInclusive: false });
+assert(evalExc20k.taxableTotal === 20000.0, `20k exclusive taxable expected 20000.00, got ${evalExc20k.taxableTotal}`);
+assert(evalExc20k.totalGst === 3600.0, `20k exclusive GST expected 3600.00, got ${evalExc20k.totalGst}`);
+assert(evalExc20k.grandTotal === 23600.0, `20k exclusive grandTotal expected 23600.00, got ${evalExc20k.grandTotal}`);
+
+const solarIncLine: QuoteLineInput = {
+  id: 'sol-inc-1',
+  sku: 'SOL-3KW-TK',
+  qty: 1,
+  materialCost: 85000,
+  labourCost: 0,
+  otherCost: 0,
+  sellPrice: 108900,
+};
+const evalSolarInc = evaluateQuote({ lines: [solarIncLine], customer: cust1 });
+assert(evalSolarInc.taxableTotal === 100000.0, `108900 solar inclusive taxable expected 100000.00, got ${evalSolarInc.taxableTotal}`);
+assert(evalSolarInc.totalGst === 8900.0, `108900 solar inclusive GST expected 8900.00, got ${evalSolarInc.totalGst}`);
+assert(evalSolarInc.grandTotal === 108900.0, `108900 solar inclusive total expected 108900.00, got ${evalSolarInc.grandTotal}`);
+
+kv('20k Inclusive @18%', `${evalInc20k.taxableTotal.toFixed(2)} + ${evalInc20k.totalGst.toFixed(2)} = ${evalInc20k.grandTotal.toFixed(2)}`);
+kv('20k Exclusive @18%', `${evalExc20k.taxableTotal.toFixed(2)} + ${evalExc20k.totalGst.toFixed(2)} = ${evalExc20k.grandTotal.toFixed(2)}`);
+kv('108.9k Solar Turnkey Inc.', `${evalSolarInc.taxableTotal.toFixed(2)} + ${evalSolarInc.totalGst.toFixed(2)} = ${evalSolarInc.grandTotal.toFixed(2)}`);
+
+// ─── SCENARIO 6 (A6b): Margin Shield & Safe Counter Ceiling ──────────────────
+hr('SCENARIO 6 (A6b) — Margin Shield & Safe Counter Ceiling (12% Floor)');
+
+const breachedInc = evaluateQuote({
+  lines: [cctvLine],
+  customer: cust1,
+  discountPct: 10, // 20000 -> 18000 incl -> 15254.24 taxable vs 14000 cost = 8.96% (AMBER)
+});
+assert(breachedInc.trafficLight === 'AMBER', `10% discount expected AMBER, got ${breachedInc.trafficLight}`);
+assert(breachedInc.isFloorBreached === true, '10% discount should breach 12% floor');
+
+const snappedIncAmt = evaluateQuote({
+  lines: [cctvLine],
+  customer: cust1,
+  discountAmount: breachedInc.maxSafeDiscountAmount,
+});
+assert(snappedIncAmt.marginPct >= 12.0, `Snapped inclusive marginPct must be >= 12.0, got ${snappedIncAmt.marginPct}`);
+assert(Math.abs(snappedIncAmt.marginPct - 12.0) <= 0.01, `Snapped inclusive marginPct must be within 0.01 of 12.0, got ${snappedIncAmt.marginPct}`);
+assert(snappedIncAmt.trafficLight === 'GREEN', `Snapped inclusive must be GREEN, got ${snappedIncAmt.trafficLight}`);
+
+const snappedExcPct = evaluateQuote({
+  lines: [cctvLine],
+  customer: cust1,
+  taxInclusive: false,
+  discountPct: evalExc20k.maxSafeDiscountPct,
+});
+assert(snappedExcPct.marginPct >= 12.0, `Snapped exclusive marginPct must be >= 12.0, got ${snappedExcPct.marginPct}`);
+assert(Math.abs(snappedExcPct.marginPct - 12.0) <= 0.01, `Snapped exclusive marginPct must be within 0.01 of 12.0, got ${snappedExcPct.marginPct}`);
+assert(snappedExcPct.trafficLight === 'GREEN', `Snapped exclusive must be GREEN, got ${snappedExcPct.trafficLight}`);
+
+const parsedWhatIf = parseCommandsWithFallback('What if I give 4%?');
+assert(
+  parsedWhatIf.commands.some((c) => c.type === 'apply_discount' && c.requested_discount_pct === 4 && c.what_if === true),
+  'What if I give 4%? should produce requested_discount_pct=4 and what_if=true'
+);
+const parsedFlatDisc = parseCommandsWithFallback('Give Rs 2,000 discount');
+assert(
+  parsedFlatDisc.commands.some((c) => c.type === 'apply_discount' && c.requested_discount_amount === 2000 && !c.what_if),
+  'Give Rs 2,000 discount should produce requested_discount_amount=2000'
+);
+
+kv('Breached 10% discount', `${breachedInc.trafficLight} (${breachedInc.marginPct.toFixed(2)}%)`);
+kv('Safe Counter (Inclusive)', `${snappedIncAmt.trafficLight} (${snappedIncAmt.marginPct.toFixed(2)}%, max ${breachedInc.maxSafeDiscountPct.toFixed(2)}%)`);
+kv('Safe Counter (Exclusive)', `${snappedExcPct.trafficLight} (${snappedExcPct.marginPct.toFixed(2)}%, max ${evalExc20k.maxSafeDiscountPct.toFixed(2)}%)`);
+
 console.log('\n' + '═'.repeat(64));
-console.log('  ✓ All 4 scenarios completed. Demo values only — verify with CA.');
+console.log('  ✓ All 6 scenarios + A6 assertions passed. Demo values only — verify with CA.');
 console.log('═'.repeat(64) + '\n');
