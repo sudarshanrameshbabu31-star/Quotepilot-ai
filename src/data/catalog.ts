@@ -33,6 +33,8 @@ export interface CatalogItem {
   gstPct: number;
   solarTurnkey?: boolean;
   ratesUpdatedAt: string; // ISO date YYYY-MM-DD
+  includedItemsText?: string;
+  extraChargesNote?: string;
 }
 
 export interface SellerProfile {
@@ -87,7 +89,7 @@ export const B2B_COMPANY: SellerProfile = {
   upiName: 'Shakti Power Systems',
   workSchedule: '4 to 6 weeks from PO & technical clearance',
   paymentTerms: 'Commercial BOQ Estimate — payment milestones as per formal PO',
-  minMarginFloorPct: 12,
+  minMarginFloorPct: 15,
 };
 
 export function getSellerForMode(mode: QuoteMode): SellerProfile {
@@ -142,6 +144,29 @@ export const CATALOG: CatalogItem[] = [
     gstPct: 8.9, // 70% @ 5% + 30% @ 18%
     solarTurnkey: true,
     ratesUpdatedAt: '2026-11-12', // >7 days old for compact rate-check pill
+  },
+  {
+    sku: 'SOL-5KW-KIT',
+    name: 'Solar EPC Kit (5kW Turnkey)',
+    trade: 'solar',
+    aliases: [
+      '5kw solar epc kit',
+      'solar epc kit',
+      '5kw solar turnkey',
+      '5kw solar',
+      '5 kw solar',
+    ],
+    unit: 'Set',
+    materialCost: 265000,
+    labourCost: 0,
+    sellPrice: 325000,
+    minMarginPct: 0.12,
+    hsn: '8541',
+    gstPct: 8.9, // 70% @ 5% + 30% @ 18%
+    solarTurnkey: true,
+    ratesUpdatedAt: '2026-11-28',
+    includedItemsText: '30m standard 4sqmm wire, net meter and extension',
+    extraChargesNote: 'extra wire charged per metre',
   },
   {
     sku: 'INST-COMM',
@@ -301,8 +326,8 @@ export const B2B_CATALOG: CatalogItem[] = [
     unit: 'Nos',
     materialCost: 1000000,
     labourCost: 0,
-    sellPrice: 1155000, // 1155000 / 1000000 = 1.155 (15.5% markup)
-    minMarginPct: 0.12,
+    sellPrice: 1300000, // 1300000 / 1000000 = 1.30 (30.0% markup)
+    minMarginPct: 0.15,
     hsn: '850212',
     gstPct: 18,
     ratesUpdatedAt: '2026-11-28',
@@ -341,6 +366,20 @@ export const ALL_CATALOG_ITEMS: CatalogItem[] = [...CATALOG, ...B2B_CATALOG];
 
 export function getCatalogForMode(mode: QuoteMode): CatalogItem[] {
   return mode === 'B2B_PROJECT' ? B2B_CATALOG : CATALOG;
+}
+
+/**
+ * Dropdown-only catalog list:
+ * - B2C: top 5 items (SOL-3KW-TK, SOL-5KW-KIT, INST-COMM, CAB-4SQ, CCTV-SWB)
+ * - B2B: exact 4 items (DG-125, DG-250, AMF-01, DG-RENT-125)
+ */
+export function getDropdownCatalogForMode(mode: QuoteMode): CatalogItem[] {
+  if (mode === 'B2B_PROJECT') {
+    const b2bOrder = new Set(['DG-125', 'DG-250', 'AMF-01', 'DG-RENT-125']);
+    return B2B_CATALOG.filter((item) => b2bOrder.has(item.sku));
+  }
+  const b2cTop5 = new Set(['SOL-3KW-TK', 'SOL-5KW-KIT', 'INST-COMM', 'CAB-4SQ', 'CCTV-SWB']);
+  return CATALOG.filter((item) => b2cTop5.has(item.sku));
 }
 
 export function findCatalogItem(sku: string): CatalogItem | undefined {

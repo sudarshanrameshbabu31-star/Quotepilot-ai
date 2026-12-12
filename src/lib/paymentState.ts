@@ -1,6 +1,6 @@
 import { getSellerForMode } from '@/data/catalog';
-import { computeBalanceDue, Deal, getAmountPaid } from './deal';
-import { buildUpiUri, formatINR, round2 } from './marginEngine';
+import { computeBalanceDue, Deal, fromPaise, getAmountPaid, toPaise } from './deal';
+import { formatINR } from './marginEngine';
 
 export interface PaymentRequestState {
   showQr: boolean;
@@ -10,11 +10,29 @@ export interface PaymentRequestState {
   receiptSummary?: string;
 }
 
+function buildUpiUri(
+  amount: number,
+  note: string,
+  vpa: string,
+  payeeName: string
+): string {
+  if (!vpa) return '';
+  const params = new URLSearchParams({
+    pa: vpa,
+    pn: payeeName,
+    am: Math.max(0, amount).toFixed(2),
+    cu: 'INR',
+    tn: note,
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
 /**
- * Single source of truth for UPI QR visibility, amount, and payment label
+ * Pure single source of truth for UPI QR visibility, amount, and payment label
  * across App Preview, PDF, WhatsApp text, and Portal.
+ * Uses integer paise arithmetic and takes `now` as an optional parameter (no Date.now/Math.random).
  */
-export function getPaymentRequest(deal: Deal): PaymentRequestState {
+export function getPaymentRequest(deal: Deal, _now?: string): PaymentRequestState {
   if (deal.quoteMode === 'B2B_PROJECT') {
     return {
       showQr: false,
@@ -36,8 +54,10 @@ export function getPaymentRequest(deal: Deal): PaymentRequestState {
   const seller = getSellerForMode(deal.quoteMode);
   const amountPaid = getAmountPaid(deal);
   const balanceDue = computeBalanceDue(deal);
+  const paidPaise = toPaise(amountPaid);
+  const balanceDuePaise = toPaise(balanceDue);
 
-  if (deal.status === 'PAID' || balanceDue <= 0.005) {
+  if (deal.status === 'PAID' || balanceDuePaise === 0) {
     return {
       showQr: false,
       qrAmount: 0,
@@ -62,9 +82,9 @@ export function getPaymentRequest(deal: Deal): PaymentRequestState {
   }
 
   // QUOTED, ACCEPTED, JOB
-  const advanceTarget = round2(deal.advance40);
-  if (amountPaid < advanceTarget - 0.005) {
-    const remainingAdvance = round2(advanceTarget - amountPaid);
+  const advanceTargetPaise = toPaise(deal.advance40);
+  if (paidPaise < advanceTargetPaise) {
+    const remainingAdvance = fromPaise(advanceTargetPaise - paidPaise);
     return {
       showQr: true,
       qrAmount: remainingAdvance,

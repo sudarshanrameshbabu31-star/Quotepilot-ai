@@ -153,6 +153,7 @@ export default function DealLifecyclePanel({
     if (!deal) return;
     generateInvoicePdf({
       invoiceNumber: deal.invoiceNumber ?? makeInvoiceNumber(quoteNumber),
+      status: deal.status,
       customer,
       evaluation,
       advanceReceived: amountPaid,

@@ -130,17 +130,26 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
   };
 }
 
+export function toPaise(rupees: number): number {
+  return Math.round((Number.isFinite(rupees) ? rupees : 0) * 100);
+}
+
+export function fromPaise(paise: number): number {
+  return Math.round(paise) / 100;
+}
+
 export function getAmountPaid(deal: Deal): number {
   if (deal.payments && deal.payments.length > 0) {
-    return round2(deal.payments.reduce((s, p) => s + p.amount, 0));
+    const totalPaise = deal.payments.reduce((s, p) => s + toPaise(p.amount), 0);
+    return fromPaise(totalPaise);
   }
-  return round2(Math.max(deal.amountPaid ?? 0, deal.advanceReceived ?? 0));
+  return fromPaise(Math.max(toPaise(deal.amountPaid ?? 0), toPaise(deal.advanceReceived ?? 0)));
 }
 
 export function computeBalanceDue(deal: Deal): number {
-  const base = round2(deal.grandTotal + (deal.variationTotal ?? 0));
-  const paid = getAmountPaid(deal);
-  return round2(Math.max(0, base - paid));
+  const basePaise = toPaise(deal.grandTotal) + toPaise(deal.variationTotal ?? 0);
+  const paidPaise = toPaise(getAmountPaid(deal));
+  return fromPaise(Math.max(0, basePaise - paidPaise));
 }
 
 export type RecordPaymentResult =
@@ -152,15 +161,16 @@ export function recordDealPayment(
   rawAmount: number,
   kind: DealPaymentKind = 'other'
 ): RecordPaymentResult {
-  const amount = round2(rawAmount);
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const amountPaise = toPaise(rawAmount);
+  if (!Number.isFinite(rawAmount) || amountPaise <= 0) {
     return { ok: false, error: 'Payment amount must be greater than zero.' };
   }
-  const currentDue = computeBalanceDue(deal);
-  if (amount > currentDue + 0.005) {
+  const amount = fromPaise(amountPaise);
+  const currentDuePaise = toPaise(computeBalanceDue(deal));
+  if (amountPaise > currentDuePaise) {
     return {
       ok: false,
-      error: `Payment of Rs ${amount.toFixed(2)} exceeds balance due of Rs ${currentDue.toFixed(2)}.`,
+      error: `Payment of Rs ${amount.toFixed(2)} exceeds balance due of Rs ${fromPaise(currentDuePaise).toFixed(2)}.`,
     };
   }
 
@@ -172,9 +182,12 @@ export function recordDealPayment(
   };
 
   const payments = [...(deal.payments ?? []), payment];
-  const amountPaid = round2(payments.reduce((s, p) => s + p.amount, 0));
-  const balanceDue = round2(Math.max(0, deal.grandTotal + (deal.variationTotal ?? 0) - amountPaid));
-  const autoPaid = deal.status === 'INVOICED' && balanceDue <= 0.005;
+  const paidPaise = payments.reduce((s, p) => s + toPaise(p.amount), 0);
+  const basePaise = toPaise(deal.grandTotal) + toPaise(deal.variationTotal ?? 0);
+  const balanceDuePaise = Math.max(0, basePaise - paidPaise);
+  const amountPaid = fromPaise(paidPaise);
+  const balanceDue = fromPaise(balanceDuePaise);
+  const autoPaid = deal.status === 'INVOICED' && balanceDuePaise === 0;
 
   const updated: Deal = {
     ...deal,

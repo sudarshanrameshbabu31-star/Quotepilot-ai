@@ -17,6 +17,7 @@ export interface PastQuoteTemplate {
   quoteMode: QuoteMode;
   customerId: string;
   taxInclusive: boolean;
+  quotedAt: string;
   lines: {
     sku: string;
     qty: number;
@@ -107,6 +108,7 @@ export const B2B_PAST_QUOTES: PastQuoteTemplate[] = [
     quoteMode: 'B2B_PROJECT',
     customerId: 'cust-abc-textiles',
     taxInclusive: false,
+    quotedAt: '2026-11-28',
     lines: [
       {
         sku: 'DG-250',
@@ -114,7 +116,7 @@ export const B2B_PAST_QUOTES: PastQuoteTemplate[] = [
         materialCost: 1000000,
         labourCost: 0,
         otherCost: 0,
-        sellPrice: 1155000, // 1155000 / 1000000 = 1.155 (15.5% markup)
+        sellPrice: 1300000, // 1300000 / 1000000 = 1.30 (30.0% markup)
       },
     ],
   },

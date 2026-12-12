@@ -173,7 +173,6 @@ export interface QuoteEvaluation {
     light: TrafficLight;
     message: string;
   };
-  upiUri: string;
 }
 
 export function round2(value: number): number {
@@ -205,23 +204,6 @@ export function resolveCustomerStateCode(customer: CustomerProfile): string {
   if (s === 'telangana' || s === 'ts') return '36';
   if (s === 'maharashtra' || s === 'mh') return '27';
   return '99';
-}
-
-export function buildUpiUri(
-  amount: number,
-  note: string,
-  vpa: string = DEMO_COMPANY.upiVpa,
-  payeeName: string = DEMO_COMPANY.upiName
-): string {
-  if (!vpa) return '';
-  const params = new URLSearchParams({
-    pa: vpa,
-    pn: payeeName,
-    am: Math.max(0, amount).toFixed(2),
-    cu: 'INR',
-    tn: note,
-  });
-  return `upi://pay?${params.toString()}`;
 }
 
 function computeLineGst(
@@ -355,15 +337,6 @@ export function evaluateQuote(params: {
       advance40: 0,
       counterOfferPreGst: 0,
       counterOfferWithGst: 0,
-      upiUri:
-        quoteMode === 'B2B_PROJECT'
-          ? ''
-          : buildUpiUri(
-              0,
-              `Quote Advance - ${params.customer.name}`,
-              seller.upiVpa,
-              seller.upiName
-            ),
     };
   }
 
@@ -693,14 +666,5 @@ export function evaluateQuote(params: {
     counterOfferPreGst,
     counterOfferWithGst,
     marginCheckAdvisory,
-    upiUri:
-      quoteMode === 'B2B_PROJECT'
-        ? ''
-        : buildUpiUri(
-            advance40,
-            `40pct advance - ${params.customer.name} (${params.customer.area})`,
-            seller.upiVpa,
-            seller.upiName
-          ),
   };
 }

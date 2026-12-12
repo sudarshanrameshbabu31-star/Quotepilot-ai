@@ -3,6 +3,7 @@ import { getSellerForMode } from '@/data/catalog';
 import { CustomerProfile, formatCustomerLabel } from '@/data/customers';
 import { QuoteEvaluation } from './marginEngine';
 import { PaymentRequestState } from './paymentState';
+import { DealStatus } from './deal';
 
 function pdfCurrency(amount: number): string {
   return `Rs. ${amount.toLocaleString('en-IN', {
@@ -484,9 +485,10 @@ export function generateQuotationPdfDataUrl(params: {
   return doc.output('datauristring');
 }
 
-/** Invoice PDF — titled "TAX INVOICE (demo data)" */
+/** Invoice PDF — titled "TAX INVOICE (demo data)". Refuses any status below INVOICED. */
 export function generateInvoicePdf(params: {
   invoiceNumber: string;
+  status?: DealStatus;
   customer: CustomerProfile;
   evaluation: QuoteEvaluation;
   advanceReceived: number;
@@ -496,6 +498,9 @@ export function generateInvoicePdf(params: {
   qrDataUrl?: string;
   paymentRequest?: PaymentRequestState;
 }): void {
+  if (params.status && params.status !== 'INVOICED' && params.status !== 'PAID') {
+    throw new Error(`Invoice PDF is only available from INVOICED status (got ${params.status}).`);
+  }
   const doc = buildPdfDoc({
     title: 'TAX INVOICE (demo data)',
     docNumber: params.invoiceNumber,

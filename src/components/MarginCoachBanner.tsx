@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { CatalogItem, RateHistoryEntry } from '@/data/catalog';
 import { formatINR, QuoteEvaluation } from '@/lib/marginEngine';
+import MarginWhisper from '@/components/quote/MarginWhisper';
 
 interface MarginCoachBannerProps {
   evaluation: QuoteEvaluation;
@@ -231,29 +232,11 @@ export default function MarginCoachBanner({
               </div>
 
               <div className="col-span-2 rounded-xl border border-blue-200/80 bg-blue-50/65 backdrop-blur-md px-3 py-2.5 lg:col-span-3">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold text-blue-800">
-                    Safe Max Discount
-                  </span>
-                  {onApplySafeCounter && activeEval.isFloorBreached && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onApplySafeCounter(
-                          activeEval.maxSafeDiscountPct,
-                          activeEval.maxSafeDiscountAmount
-                        )
-                      }
-                      title="Snap discount to safe ceiling"
-                      className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white transition hover:bg-blue-700"
-                    >
-                      Snap
-                      <ArrowUpRight className="h-3 w-3" />
-                    </button>
-                  )}
+                <div className="text-[11px] font-semibold text-blue-800">
+                  Safe Max Discount
                 </div>
                 <div className="mt-0.5 text-sm font-extrabold text-slate-900 tabular-nums">
-                  {activeEval.maxSafeDiscountPct.toFixed(2)}% ({formatINR(activeEval.maxSafeDiscountAmount, 0)})
+                  {Math.max(0, activeEval.maxSafeDiscountPct).toFixed(2)}% ({formatINR(Math.max(0, activeEval.maxSafeDiscountAmount), 0)})
                 </div>
                 <div className="text-[11px] text-slate-600 tabular-nums">
                   {formatINR(activeEval.counterOfferWithGst, 0)} incl. GST floor
@@ -262,52 +245,13 @@ export default function MarginCoachBanner({
             </div>
 
             {/* Seller-only Margin Whisper Bar */}
-            <div
-              className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs ${
-                activeEval.trafficLight === 'RED'
-                  ? 'border-rose-200 bg-rose-50/90 text-rose-900'
-                  : activeEval.trafficLight === 'AMBER'
-                  ? 'border-amber-200 bg-amber-50/90 text-amber-900'
-                  : 'border-emerald-200 bg-emerald-50/85 text-emerald-900'
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold">
-                  Margin Whisper ({activeEval.trafficLight}):
-                </span>
-                <span>
-                  {whatIfEvaluation
-                    ? `${whatIfLabel ?? 'What-if preview'} → Margin ${activeEval.marginPct.toFixed(1)}% (Profit ${formatINR(activeEval.netProfit, 0)}). Quote unchanged.`
-                    : activeEval.isFloorBreached
-                    ? `Margin ${activeEval.marginPct.toFixed(1)}% is below your ${activeEval.minMarginFloorPct.toFixed(0)}% floor (${formatINR(activeEval.floor, 0)} + GST).`
-                    : `Healthy margin at ${activeEval.marginPct.toFixed(1)}% (safe discount headroom: ${activeEval.maxSafeDiscountPct.toFixed(1)}%).`}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {whatIfEvaluation && onClearWhatIf && (
-                  <button
-                    type="button"
-                    onClick={onClearWhatIf}
-                    className="rounded-md border border-slate-300 bg-white/85 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-white"
-                  >
-                    Dismiss What-If
-                  </button>
-                )}
-                {activeEval.isFloorBreached && onApplySafeCounter && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onApplySafeCounter(
-                        activeEval.maxSafeDiscountPct,
-                        activeEval.maxSafeDiscountAmount
-                      )
-                    }
-                    className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-amber-700"
-                  >
-                    Apply Safe Counter (Max {activeEval.maxSafeDiscountPct.toFixed(1)}%)
-                  </button>
-                )}
-              </div>
+            <div className="mt-3">
+              <MarginWhisper
+                evaluation={activeEval}
+                whatIfLabel={whatIfLabel}
+                onClearWhatIf={onClearWhatIf}
+                onApplySafeCounter={onApplySafeCounter}
+              />
             </div>
 
             <MarginGaugeBar evaluation={activeEval} />

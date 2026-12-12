@@ -19,7 +19,7 @@ import {
 import {
   CATALOG_NOTICE,
   findCatalogItem,
-  getCatalogForMode,
+  getDropdownCatalogForMode,
   getSellerForMode,
   QuoteMode,
   TRADE_LABELS,
@@ -38,11 +38,29 @@ import { PaymentRequestState } from '@/lib/paymentState';
 import { getUpsellSuggestions } from '@/lib/upsell';
 import { generateQuotationPdf } from '@/lib/pdfGenerator';
 
+export interface ClonedPriceDiff {
+  sku: string;
+  name: string;
+  oldPrice: number;
+  currentPrice: number;
+  pctDiff: number;
+}
+
+export interface ClonedPriceCheck {
+  quoteId: string;
+  quotedAt: string;
+  diffs: ClonedPriceDiff[];
+}
+
 interface QuoteWorkspaceProps {
   quoteMode: QuoteMode;
-  onSwitchQuoteMode: (mode: QuoteMode) => void;
+  b2bFloorPct: 15 | 20 | 25;
+  onChangeB2bFloorPct: (floor: 15 | 20 | 25) => void;
   b2bMarginOverride20: boolean;
   onToggleB2bMarginOverride20: (val: boolean) => void;
+  clonedPriceCheck?: ClonedPriceCheck | null;
+  onKeepOldClonedPrices?: () => void;
+  onUseCurrentClonedPrices?: () => void;
   paymentRequest?: PaymentRequestState;
   customer: CustomerProfile;
   customers?: CustomerProfile[];
@@ -72,9 +90,13 @@ interface QuoteWorkspaceProps {
 
 export default function QuoteWorkspace({
   quoteMode,
-  onSwitchQuoteMode,
+  b2bFloorPct,
+  onChangeB2bFloorPct,
   b2bMarginOverride20,
   onToggleB2bMarginOverride20,
+  clonedPriceCheck,
+  onKeepOldClonedPrices,
+  onUseCurrentClonedPrices,
   paymentRequest,
   customer,
   customers,
@@ -101,7 +123,7 @@ export default function QuoteWorkspace({
   onQuoteSaved,
   onLoadQuickDemo,
 }: QuoteWorkspaceProps) {
-  const modeCatalog = getCatalogForMode(quoteMode);
+  const modeCatalog = getDropdownCatalogForMode(quoteMode);
   const modeCustomers = customers && customers.length > 0 ? customers : getCustomersForMode(quoteMode);
   const seller = getSellerForMode(quoteMode);
   const isB2B = quoteMode === 'B2B_PROJECT';
@@ -114,10 +136,10 @@ export default function QuoteWorkspace({
   const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
-    setSelectedSku(getCatalogForMode(quoteMode)[0].sku);
+    setSelectedSku(getDropdownCatalogForMode(quoteMode)[0].sku);
   }, [quoteMode]);
 
-  const showQr = Boolean(!isB2B && paymentRequest?.showQr && paymentRequest.upiUri);
+  const showQr = Boolean(paymentRequest?.showQr);
 
   useEffect(() => {
     let active = true;
@@ -159,6 +181,40 @@ export default function QuoteWorkspace({
         labourCost: item.labourCost,
         otherCost: 0,
         sellPrice: item.sellPrice,
+        includedItemsText: item.includedItemsText,
+        extraChargesNote: item.extraChargesNote,
+      },
+    ]);
+  };
+
+  const extraWireLine = lines.find(
+    (l) => l.sku === 'CAB-4SQ' && l.name === 'Additional Wire Charges (Modified Layout)'
+  );
+  const extraWireMetres = extraWireLine ? extraWireLine.qty : 0;
+
+  const handleExtraWireChange = (nextMetres: number) => {
+    const cleanM = Math.max(0, Math.round(nextMetres));
+    const cable = findCatalogItem('CAB-4SQ');
+    if (!cable) return;
+    const without = lines.filter(
+      (l) => !(l.sku === 'CAB-4SQ' && l.name === 'Additional Wire Charges (Modified Layout)')
+    );
+    if (cleanM === 0) {
+      onUpdateLines(without);
+      return;
+    }
+    onUpdateLines([
+      ...without,
+      {
+        id: extraWireLine?.id ?? `ln-wire-${Date.now()}`,
+        sku: cable.sku,
+        name: 'Additional Wire Charges (Modified Layout)',
+        qty: cleanM,
+        unit: cable.unit,
+        materialCost: cable.materialCost,
+        labourCost: cable.labourCost,
+        otherCost: 0,
+        sellPrice: cable.sellPrice,
       },
     ]);
   };
@@ -238,52 +294,54 @@ export default function QuoteWorkspace({
 
   return (
     <div className="space-y-4">
-      {/* Two-Mode Quote Toggle + Seller Strip */}
+      {/* Seller, Margin Floor & Customer Strip */}
       <section className="glass-panel rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/70">
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Quote mode"
-              className="inline-flex rounded-xl border border-white/90 bg-white/75 p-0.5 text-xs font-bold"
-            >
-              <button
-                type="button"
-                onClick={() => onSwitchQuoteMode('B2C_FAST')}
-                className={`rounded-lg px-3 py-1.5 transition ${
-                  !isB2B ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                B2C / Retail (Fast)
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchQuoteMode('B2B_PROJECT')}
-                className={`rounded-lg px-3 py-1.5 transition ${
-                  isB2B ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                B2B / Project (Heavy)
-              </button>
-            </div>
+            <span className="text-xs font-bold text-slate-900">
+              {seller.name}
+            </span>
             <span className="text-[11px] font-medium text-slate-600">
-              {seller.name} · GSTIN {seller.gstin}
+              GSTIN {seller.gstin}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {isB2B && (
-              <button
-                type="button"
-                onClick={() => onToggleB2bMarginOverride20(!b2bMarginOverride20)}
-                className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
-                  b2bMarginOverride20
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-white/90 bg-white/75 text-slate-700 hover:bg-white'
-                }`}
-              >
-                {b2bMarginOverride20 ? '20% Margin Override: ON' : 'Flat 20% Margin Override'}
-              </button>
+              <>
+                <div
+                  role="group"
+                  aria-label="B2B margin floor"
+                  className="inline-flex items-center rounded-lg border border-white/90 bg-white/75 p-0.5 text-[11px] font-bold"
+                >
+                  <span className="px-2 text-slate-600">Floor:</span>
+                  {([15, 20, 25] as const).map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => onChangeB2bFloorPct(pct)}
+                      className={`min-h-[36px] rounded-md px-2.5 py-1 transition ${
+                        b2bFloorPct === pct
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'text-slate-700 hover:text-slate-900'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleB2bMarginOverride20(!b2bMarginOverride20)}
+                  className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    b2bMarginOverride20
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-white/90 bg-white/75 text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  {b2bMarginOverride20 ? '20% Margin Override: ON' : 'Flat 20% Margin Override'}
+                </button>
+              </>
             )}
             {/* Compact GST Included / Excluded toggle */}
             <div
@@ -415,6 +473,52 @@ export default function QuoteWorkspace({
         </div>
 
         <div className="p-4">
+          {clonedPriceCheck && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950">
+              {clonedPriceCheck.diffs.length === 0 ? (
+                <span className="font-semibold">
+                  Prices unchanged since {clonedPriceCheck.quotedAt}
+                </span>
+              ) : (
+                <>
+                  <div className="space-y-0.5">
+                    <div className="font-bold">
+                      Rate check for {clonedPriceCheck.quoteId} ({clonedPriceCheck.quotedAt}):
+                    </div>
+                    <div className="text-[11px]">
+                      {clonedPriceCheck.diffs
+                        .map(
+                          (d) =>
+                            `${d.sku}: ${formatINR(d.oldPrice, 0)} → ${formatINR(d.currentPrice, 0)} (${d.pctDiff >= 0 ? '+' : ''}${d.pctDiff.toFixed(1)}%)`
+                        )
+                        .join(' · ')}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onKeepOldClonedPrices && (
+                      <button
+                        type="button"
+                        onClick={onKeepOldClonedPrices}
+                        className="min-h-[36px] rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50"
+                      >
+                        Keep old prices
+                      </button>
+                    )}
+                    {onUseCurrentClonedPrices && (
+                      <button
+                        type="button"
+                        onClick={onUseCurrentClonedPrices}
+                        className="min-h-[36px] rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                      >
+                        Use current prices
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {upsells.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-2">
               {upsells.map((u) => (
@@ -506,7 +610,7 @@ export default function QuoteWorkspace({
                             </div>
                           </div>
                         </div>
-                        {onLoadQuickDemo && (
+                        {onLoadQuickDemo && !isB2B && (
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3">
                             <span className="text-[11px] text-slate-600">
                               Or tap &ldquo;Add&rdquo; above to build line-by-line manually.
@@ -547,6 +651,30 @@ export default function QuoteWorkspace({
                         {line.extraChargesNote && (
                           <div className="mt-0.5 text-[10px] font-medium text-amber-800">
                             Note: {line.extraChargesNote}
+                          </div>
+                        )}
+                        {(line.sku === 'SOL-5KW-KIT' || line.sku === 'SOL-3KW-TK') && (
+                          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-700">
+                            <span className="font-medium">Extra wire (m):</span>
+                            <button
+                              type="button"
+                              aria-label="Decrease extra wire metres"
+                              onClick={() => handleExtraWireChange(extraWireMetres - 5)}
+                              className="h-6 w-6 rounded border border-slate-300 bg-white font-bold hover:bg-slate-50"
+                            >
+                              -
+                            </button>
+                            <span className="w-8 text-center font-semibold tabular-nums">
+                              {extraWireMetres}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Increase extra wire metres"
+                              onClick={() => handleExtraWireChange(extraWireMetres + 5)}
+                              className="h-6 w-6 rounded border border-slate-300 bg-white font-bold hover:bg-slate-50"
+                            >
+                              +
+                            </button>
                           </div>
                         )}
                         {line.solarSplit && (

@@ -78,7 +78,7 @@ import CallTranscriptPanel, {
   TRY_SAYING_CHIPS,
 } from '@/components/CallTranscriptPanel';
 import MarginCoachBanner from '@/components/MarginCoachBanner';
-import QuoteWorkspace from '@/components/QuoteWorkspace';
+import QuoteWorkspace, { ClonedPriceCheck } from '@/components/QuoteWorkspace';
 import KhataLedger from '@/components/KhataLedger';
 import SimulatedWhatsApp from '@/components/SimulatedWhatsApp';
 import DealLifecyclePanel from '@/components/DealLifecyclePanel';
@@ -88,6 +88,8 @@ import ApiKeysModal, {
   SESSION_SARVAM_KEY_STORAGE,
 } from '@/components/ApiKeysModal';
 import NewCustomerModal, { inferStateFromGstin } from '@/components/NewCustomerModal';
+import TopNav from '@/components/quote/TopNav';
+import GrandTotalBar from '@/components/quote/GrandTotalBar';
 
 const CUSTOM_CUSTOMERS_KEY = 'bolquote_custom_customers_v1';
 
@@ -146,7 +148,14 @@ interface ModeDraftState {
 }
 
   const [quoteMode, setQuoteMode] = useState<QuoteMode>('B2C_FAST');
+  const [b2bFloorPct, setB2bFloorPct] = useState<15 | 20 | 25>(15);
   const [b2bMarginOverride20, setB2bMarginOverride20] = useState(false);
+  const [clonedPriceCheck, setClonedPriceCheck] = useState<ClonedPriceCheck | null>(null);
+  const [pendingMoneyAction, setPendingMoneyAction] = useState<{
+    kind: 'record_payment' | 'create_invoice' | 'accept_quote';
+    label: string;
+    amount?: number;
+  } | null>(null);
   const modeDraftsRef = useRef<Record<QuoteMode, ModeDraftState>>({
     B2C_FAST: {
       customerId: SEED_CUSTOMERS[0].id,
@@ -335,6 +344,7 @@ interface ModeDraftState {
         taxInclusive,
         quoteMode,
         b2bMarginOverride20,
+        minMarginFloorPct: quoteMode === 'B2B_PROJECT' ? b2bFloorPct : 12,
         discountPct,
         discountAmount,
         finalTotal,
@@ -348,6 +358,7 @@ interface ModeDraftState {
       taxInclusive,
       quoteMode,
       b2bMarginOverride20,
+      b2bFloorPct,
       discountPct,
       discountAmount,
       finalTotal,
@@ -365,6 +376,7 @@ interface ModeDraftState {
       taxInclusive,
       quoteMode,
       b2bMarginOverride20,
+      minMarginFloorPct: quoteMode === 'B2B_PROJECT' ? b2bFloorPct : 12,
       discountPct: whatIfDiscount.pct ?? null,
       discountAmount: whatIfDiscount.amount ?? null,
       finalTotal: null,
@@ -379,6 +391,7 @@ interface ModeDraftState {
     taxInclusive,
     quoteMode,
     b2bMarginOverride20,
+    b2bFloorPct,
     catalogLookup,
   ]);
 
@@ -610,7 +623,7 @@ interface ModeDraftState {
       igst: evaluation.igst,
       totalGst: evaluation.totalGst,
       isIntraState: evaluation.isIntraState,
-      upiUri: evaluation.upiUri,
+      upiUri: '',
       balanceDue: evaluation.grandTotal,
     });
 
@@ -890,12 +903,10 @@ interface ModeDraftState {
       }
 
       if (cmds[0].type === 'accept_quote' && deal) {
-        handleCustomerAccepted();
-        const reply = `Quote ${deal.quoteNumber} accepted and moved to Job.`;
-        setFeed((prev) => [
-          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
-          ...prev,
-        ]);
+        setPendingMoneyAction({
+          kind: 'accept_quote',
+          label: `Accept quote ${deal.quoteNumber} and move to Job?`,
+        });
         return;
       }
 
@@ -916,12 +927,10 @@ interface ModeDraftState {
       }
 
       if (cmds[0].type === 'create_invoice' && deal && deal.status === 'JOB') {
-        handleCreateInvoice();
-        const reply = `Invoice created for ${deal.customer.name}.`;
-        setFeed((prev) => [
-          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
-          ...prev,
-        ]);
+        setPendingMoneyAction({
+          kind: 'create_invoice',
+          label: `Create invoice for ${deal.customer.name} (${formatINR(deal.grandTotal, 0)})?`,
+        });
         return;
       }
 
@@ -935,12 +944,12 @@ interface ModeDraftState {
           ]);
           return;
         }
-        const err = handleRecordAdvance(cmds[0].amount, deal.status === 'INVOICED' ? 'balance' : 'advance');
-        const reply = err ?? `Recorded ${formatINR(cmds[0].amount, 0)} on ${deal.quoteNumber}.`;
-        setFeed((prev) => [
-          { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
-          ...prev,
-        ]);
+        const fromLabel = cmds[0].customerQuery ? ` from ${cmds[0].customerQuery}` : '';
+        setPendingMoneyAction({
+          kind: 'record_payment',
+          amount: cmds[0].amount,
+          label: `Record ${formatINR(cmds[0].amount, 0)}${fromLabel}?`,
+        });
         return;
       }
 
@@ -1052,7 +1061,31 @@ interface ModeDraftState {
                 labourCost: tl.labourCost,
                 otherCost: tl.otherCost,
                 sellPrice: tl.sellPrice,
+                includedItemsText: item?.includedItemsText,
+                extraChargesNote: item?.extraChargesNote,
               };
+            });
+            const diffs = template.lines
+              .map((tl) => {
+                const cur = catalogLookup(tl.sku);
+                if (!cur || cur.sellPrice === tl.sellPrice) return null;
+                const pctDiff =
+                  tl.sellPrice > 0
+                    ? ((cur.sellPrice - tl.sellPrice) / tl.sellPrice) * 100
+                    : 0;
+                return {
+                  sku: tl.sku,
+                  name: cur.name,
+                  oldPrice: tl.sellPrice,
+                  currentPrice: cur.sellPrice,
+                  pctDiff,
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null);
+            setClonedPriceCheck({
+              quoteId: template.quoteId,
+              quotedAt: template.quotedAt,
+              diffs,
             });
             interpParts.push(`cloned ${template.quoteId} (${cust.name})`);
           }
@@ -1076,13 +1109,15 @@ interface ModeDraftState {
             nextLines.push({
               id: `ln-${Date.now()}-${item.sku}-${Math.random().toString(36).slice(2, 5)}`,
               sku: item.sku,
-              name: item.name,
+              name: cmd.itemQuery ?? item.name,
               qty: item.displayDashQty ? 1 : (cmd.qty ?? 1),
               unit: item.unit,
               materialCost: item.materialCost,
               labourCost: item.labourCost,
               otherCost: 0,
               sellPrice: item.sellPrice,
+              includedItemsText: item.includedItemsText,
+              extraChargesNote: item.extraChargesNote,
             });
           }
         }
@@ -1214,6 +1249,7 @@ interface ModeDraftState {
         taxInclusive: nextTaxInclusive,
         quoteMode: nextMode,
         b2bMarginOverride20,
+        minMarginFloorPct: nextMode === 'B2B_PROJECT' ? b2bFloorPct : 12,
         discountPct: nextDiscountPct,
         discountAmount: nextDiscountAmount,
         finalTotal: nextFinal,
@@ -1457,187 +1493,87 @@ interface ModeDraftState {
     setIsPreview(false);
     setSentPayload(null);
     setB2bMarginOverride20(false);
+    setClonedPriceCheck(null);
+    setPendingMoneyAction(null);
     dealsRef.current = [];
+  };
+
+  const handleConfirmPendingMoneyAction = () => {
+    if (!pendingMoneyAction || !deal) {
+      setPendingMoneyAction(null);
+      return;
+    }
+    const action = pendingMoneyAction;
+    setPendingMoneyAction(null);
+    if (action.kind === 'accept_quote') {
+      handleCustomerAccepted();
+      setFeed((prev) => [
+        { id: `fd-${Date.now()}`, spokenText: action.label, replyText: `Quote ${deal.quoteNumber} accepted and moved to Job.`, detectedLanguage, engine: engineMode, timestamp: new Date().toISOString() },
+        ...prev,
+      ]);
+    } else if (action.kind === 'create_invoice') {
+      handleCreateInvoice();
+      setFeed((prev) => [
+        { id: `fd-${Date.now()}`, spokenText: action.label, replyText: `Invoice created for ${deal.customer.name}.`, detectedLanguage, engine: engineMode, timestamp: new Date().toISOString() },
+        ...prev,
+      ]);
+    } else if (action.kind === 'record_payment' && action.amount) {
+      const err = handleRecordAdvance(
+        action.amount,
+        deal.status === 'INVOICED' ? 'balance' : 'advance'
+      );
+      const reply = err ?? `Recorded ${formatINR(action.amount, 0)} on ${deal.quoteNumber}.`;
+      setFeed((prev) => [
+        { id: `fd-${Date.now()}`, spokenText: action.label, replyText: reply, detectedLanguage, engine: engineMode, timestamp: new Date().toISOString() },
+        ...prev,
+      ]);
+    }
   };
 
   return (
     <div className="min-h-screen text-slate-900">
-      <header className="sticky top-0 z-30 border-b border-white/80 bg-white/60 text-slate-900 backdrop-blur-2xl shadow-[0_4px_24px_rgba(15,23,42,0.06)]">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Inline Bill-Book Brand Mark */}
-            <svg
-              width="34"
-              height="34"
-              viewBox="0 0 28 28"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <rect x="2" y="3" width="20" height="22" rx="3" fill="#1D4ED8" />
-              <rect x="6" y="3" width="16" height="22" rx="2" fill="#2563EB" />
-              <line x1="9" y1="9" x2="18" y2="9" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-              <line x1="9" y1="13.5" x2="18" y2="13.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-              <line x1="9" y1="18" x2="14.5" y2="18" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="22" cy="21" r="5" fill="#0F172A" />
-              <path d="M20 21l1.4 1.4 2.6-2.8" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
-                  BolQuote AI
-                </h1>
-                <span className="text-xs font-medium text-slate-500">
-                  Speak the quote
-                </span>
-                <span className="hidden sm:inline-block rounded-lg border border-white/85 bg-white/65 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
-                  {activeSeller.name} · Prop: {activeSeller.proprietor}
-                </span>
-              </div>
-              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
-                <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
-                No audio stored. Rates, quotes &amp; Customer Dues stay in browser localStorage.
-              </p>
-            </div>
-          </div>
+      <TopNav
+        activeSeller={activeSeller}
+        quoteMode={quoteMode}
+        onSwitchQuoteMode={handleSwitchQuoteMode}
+        engineMode={engineMode}
+        engineReason={engineReason}
+        sessionApiKey={sessionApiKey}
+        sessionSarvamKey={sessionSarvamKey}
+        menuOpen={menuOpen}
+        onToggleMenu={() => setMenuOpen((v) => !v)}
+        onCloseMenu={() => setMenuOpen(false)}
+        onOpenApiKeys={() => setApiKeysModalOpen(true)}
+        onUndo={handleUndo}
+        undoCount={undoStack.length}
+        onClearData={handleClearData}
+        menuRef={menuRef}
+      />
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setApiKeysModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/85 bg-white/60 px-3 py-2 text-xs font-semibold text-slate-800 shadow-[0_4px_16px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-xl transition hover:bg-white/85"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  sessionApiKey || sessionSarvamKey ? 'bg-emerald-500' : 'bg-slate-400'
-                }`}
-              />
-              <KeyRound className="h-3.5 w-3.5 text-blue-600" />
-              <span>API Keys</span>
-            </button>
-
-            <div ref={menuRef} className="relative">
-            <button
-              type="button"
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              onClick={() => setMenuOpen((v) => !v)}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold backdrop-blur-xl transition-all duration-200 active:scale-[0.98] ${
-                menuOpen
-                  ? 'border-white bg-white/85 text-blue-700 shadow-[0_8px_24px_-4px_rgba(37,99,235,0.2),inset_0_1px_0_rgba(255,255,255,1)] ring-1 ring-blue-500/20'
-                  : 'border-white/85 bg-white/55 text-slate-800 shadow-[0_4px_16px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-white/80'
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  engineMode === 'gemini' || sessionApiKey ? 'bg-blue-600' : 'bg-slate-400'
-                }`}
-              />
-              <Menu className="h-4 w-4" />
-              <span>Menu</span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 opacity-70 transition-transform duration-200 ${
-                  menuOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {menuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 top-12 z-40 w-80 rounded-2xl border border-white/85 bg-white/60 p-4 text-slate-900 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_24px_60px_-12px_rgba(15,23,42,0.24),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-slate-900/5"
-              >
-                {/* Engine Status */}
-                <div className="glass-sub rounded-xl p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                      <Cpu className="h-3.5 w-3.5 text-blue-600" />
-                      {engineMode === 'gemini'
-                        ? 'Gemini Multimodal Active'
-                        : 'Built-in Engine'}
-                    </span>
-                    <span className="rounded-full border border-blue-200/80 bg-blue-500/10 px-2 py-0.5 text-[10px] font-bold text-blue-700 backdrop-blur-md">
-                      {engineMode === 'gemini' ? 'Cloud Audio' : 'Offline Ready'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-700">
-                    {engineMode === 'gemini'
-                      ? 'Live Gemini multimodal audio transcription and parsing active.'
-                      : `Zero-key deterministic parser active (${engineReason}).`}
-                  </p>
-                </div>
-
-                {/* Session API Keys (opens centered accessible modal) */}
-                <div className="glass-sub mt-3 rounded-xl p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                      <KeyRound className="h-3.5 w-3.5 text-blue-600" />
-                      Session API Keys
-                    </span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        sessionApiKey || sessionSarvamKey
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-amber-300/80 bg-amber-500/15 text-amber-900'
-                      }`}
-                    >
-                      {sessionApiKey || sessionSarvamKey ? 'Set' : 'Not set'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-700 leading-snug">
-                    Stored only in sessionStorage for this tab.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setApiKeysModalOpen(true);
-                    }}
-                    className="mt-2 w-full rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
-                  >
-                    Manage API Keys
-                  </button>
-                </div>
-
-                {/* Workspace Actions */}
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/70 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleUndo();
-                      setMenuOpen(false);
-                    }}
-                    disabled={undoStack.length === 0}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/85 bg-white/60 px-3 py-2 text-xs font-semibold text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] backdrop-blur-md transition hover:bg-white/85 disabled:opacity-40"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" />
-                    Undo{undoStack.length > 0 ? ` (${undoStack.length})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleClearData();
-                      setMenuOpen(false);
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-300/80 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 shadow-[0_4px_12px_rgba(220,38,38,0.12),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-md transition hover:bg-red-500/25"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Clear data
-                  </button>
-                </div>
-              </div>
-            )}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Disambiguation / Missing Price Prompt */}
-      {(disambiguationMatches.length > 0 || pendingMissingPrompt) && (
+      {/* Disambiguation / Missing Price / Money Confirmation */}
+      {(disambiguationMatches.length > 0 || pendingMissingPrompt || pendingMoneyAction) && (
         <div className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6 space-y-2">
+          {pendingMoneyAction && (
+            <div className="glass-panel flex flex-wrap items-center justify-between gap-2 rounded-xl border-amber-300 bg-amber-50/95 px-4 py-2.5 text-xs text-amber-950">
+              <span className="font-bold">{pendingMoneyAction.label}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmPendingMoneyAction}
+                  className="min-h-[36px] rounded-lg bg-slate-900 px-3 py-1 font-semibold text-white hover:bg-slate-800"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingMoneyAction(null)}
+                  className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
           {disambiguationMatches.length > 0 && (
             <div className="glass-panel flex flex-wrap items-center justify-between gap-2 rounded-xl border-blue-200 px-4 py-2.5 text-xs text-slate-900">
               <span className="font-semibold">
@@ -1668,7 +1604,7 @@ interface ModeDraftState {
         </div>
       )}
 
-      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12">
+      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-4 pt-5 pb-24 lg:pb-6 sm:px-6 lg:grid-cols-12">
         <div className="lg:col-span-4 lg:sticky lg:top-[76px] lg:self-start">
           <CallTranscriptPanel
             language={language}
@@ -1688,6 +1624,7 @@ interface ModeDraftState {
         </div>
 
         <div className="space-y-4 lg:col-span-8">
+          <GrandTotalBar evaluation={evaluation} />
           <MarginCoachBanner
             evaluation={evaluation}
             staleItems={staleItems}
@@ -1751,9 +1688,22 @@ interface ModeDraftState {
           {activeTab === 'quote' && (
             <QuoteWorkspace
               quoteMode={quoteMode}
-              onSwitchQuoteMode={handleSwitchQuoteMode}
+              b2bFloorPct={b2bFloorPct}
+              onChangeB2bFloorPct={setB2bFloorPct}
               b2bMarginOverride20={b2bMarginOverride20}
               onToggleB2bMarginOverride20={setB2bMarginOverride20}
+              clonedPriceCheck={clonedPriceCheck}
+              onKeepOldClonedPrices={() => setClonedPriceCheck(null)}
+              onUseCurrentClonedPrices={() => {
+                pushUndoSnapshot();
+                setLines((prev) =>
+                  prev.map((l) => {
+                    const cur = catalogLookup(l.sku);
+                    return cur ? { ...l, sellPrice: cur.sellPrice } : l;
+                  })
+                );
+                setClonedPriceCheck(null);
+              }}
               paymentRequest={paymentRequest}
               customer={selectedCustomer}
               customers={modeCustomersList}

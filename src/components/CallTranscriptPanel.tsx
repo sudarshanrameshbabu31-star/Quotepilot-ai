@@ -180,6 +180,7 @@ export default function CallTranscriptPanel({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [volumePct, setVolumePct] = useState(0);
   const [micNotice, setMicNotice] = useState<string | null>(null);
+  const [showFirstRunHint, setShowFirstRunHint] = useState(true);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const recordTimerRef = useRef<number | null>(null);
@@ -646,6 +647,22 @@ export default function CallTranscriptPanel({
           </div>
         )}
 
+        {showFirstRunHint && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/80 bg-blue-50/75 px-3 py-2 text-xs text-blue-900">
+            <span>
+              Tap the mic and say: &ldquo;Quote for Surya: 1 3kW solar rooftop&rdquo;
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss hint"
+              onClick={() => setShowFirstRunHint(false)}
+              className="rounded px-1.5 py-0.5 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* Live Web Audio Visualizer */}
         {isRecording && (
           <div className="rounded-xl border border-blue-200/80 bg-blue-50/70 backdrop-blur-md px-3.5 py-2.5">
@@ -847,7 +864,7 @@ export default function CallTranscriptPanel({
                 >
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span className="font-medium">
-                      {item.engine === 'gemini' ? 'Gemini Audio' : 'Built-in Engine'} ·{' '}
+                      {item.engine === 'gemini' ? 'Gemini' : 'Built-in'} ·{' '}
                       {LANG_LABEL[item.detectedLanguage]}
                     </span>
                     <span className="tabular-nums">

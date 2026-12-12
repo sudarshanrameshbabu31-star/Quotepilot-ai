@@ -7,7 +7,12 @@
  * Run with:  npx tsx scripts/verify.ts
  */
 
-import { CATALOG, DEMO_COMPANY, findCatalogItem as findAnyCatalogItem } from '../src/data/catalog';
+import {
+  CATALOG,
+  DEMO_COMPANY,
+  findCatalogItem as findAnyCatalogItem,
+  getDropdownCatalogForMode,
+} from '../src/data/catalog';
 import {
   ALL_CUSTOMERS,
   B2B_CUSTOMERS,
@@ -33,6 +38,8 @@ import { getPaymentRequest } from '../src/lib/paymentState';
 import { buildOutboundPayload, buildQuoteSummaryText } from '../src/lib/channel';
 import { getUpsellSuggestions } from '../src/lib/upsell';
 import { buildGeminiPrompt, sanitizeGeminiResponse } from '../src/lib/analyzeHelpers';
+import { toPublicQuote } from '../src/lib/publicQuote';
+import { generateInvoicePdf } from '../src/lib/pdfGenerator';
 
 const AS_OF_DATE = '2026-11-30';
 
@@ -199,7 +206,7 @@ const deal = makeDeal({
   igst: eval4.igst,
   totalGst: eval4.totalGst,
   isIntraState: eval4.isIntraState,
-  upiUri: eval4.upiUri,
+  upiUri: '',
   finalTotal: lockedTotal,
 });
 
@@ -437,24 +444,112 @@ const qAbcLines: QuoteLineInput[] = qAbc101.lines.map((l, i) => ({ id: `cl-${i}`
 const upsellsAbc = getUpsellSuggestions(qAbcLines);
 assert(upsellsAbc.some((u) => u.missingSku === 'AMF-01'), 'DG-250 without AMF-01 must suggest AMF-01 upsell');
 
-const cloneBaseEval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false });
-assert(Math.abs(cloneBaseEval.marginPct - 15.5) <= 0.01, `Q-ABC-101 base margin expected 15.50%, got ${cloneBaseEval.marginPct}`);
+const cloneBaseEval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, minMarginFloorPct: 15 });
+assert(Math.abs(cloneBaseEval.marginPct - 30.0) <= 0.01, `Q-ABC-101 base margin expected 30.00%, got ${cloneBaseEval.marginPct}`);
 
-const clone4Eval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, discountPct: 4 });
-assert(clone4Eval.trafficLight === 'AMBER' && clone4Eval.isFloorBreached, `Clone ABC + 4% expected AMBER, got ${clone4Eval.trafficLight}`);
+// Floor 15 + 4% => 24.80% GREEN
+const clone4Floor15 = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, minMarginFloorPct: 15, discountPct: 4 });
+assert(clone4Floor15.trafficLight === 'GREEN' && Math.abs(clone4Floor15.marginPct - 24.8) <= 0.01, `Floor 15 + 4% expected 24.80% GREEN, got ${clone4Floor15.marginPct} ${clone4Floor15.trafficLight}`);
 
-const cloneSafeEval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, discountAmount: clone4Eval.maxSafeDiscountAmount });
-assert(cloneSafeEval.trafficLight === 'GREEN' && Math.abs(cloneSafeEval.marginPct - 12.0) <= 0.01, `Clone Safe Counter expected 12.00% GREEN, got ${cloneSafeEval.marginPct}`);
+// Floor 25 + 4% => 24.80% AMBER, Safe Counter => 25.00% (+/-0.01) GREEN
+const clone4Eval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, minMarginFloorPct: 25, discountPct: 4 });
+assert(clone4Eval.trafficLight === 'AMBER' && clone4Eval.isFloorBreached, `Floor 25 + Clone ABC + 4% expected AMBER, got ${clone4Eval.trafficLight}`);
+
+const cloneSafeEval = evaluateQuote({ lines: qAbcLines, customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, minMarginFloorPct: 25, discountAmount: clone4Eval.maxSafeDiscountAmount });
+assert(cloneSafeEval.trafficLight === 'GREEN' && Math.abs(cloneSafeEval.marginPct - 25.0) <= 0.01, `Clone Safe Counter expected 25.00% GREEN, got ${cloneSafeEval.marginPct}`);
+
+// Floor above base markup (floor 25 on 15% markup item) => maxSafeDiscount 0
+const belowFloorEval = evaluateQuote({
+  lines: [{ id: 'bf-1', sku: 'AMF-01', qty: 1, materialCost: 24347.83, labourCost: 0, otherCost: 0, sellPrice: 28000 }],
+  customer: abcCust,
+  quoteMode: 'B2B_PROJECT',
+  taxInclusive: false,
+  minMarginFloorPct: 25,
+});
+assert(belowFloorEval.isFloorBreached && belowFloorEval.maxSafeDiscountPct === 0 && belowFloorEval.maxSafeDiscountAmount === 0, 'Floor above base markup must yield maxSafeDiscount 0');
 
 // (d) B2B 20% margin override math
-const b2bOverride20Eval = evaluateQuote({ lines: [b2bLine], customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, b2bMarginOverride20: true });
+const b2bOverride20Eval = evaluateQuote({ lines: [b2bLine], customer: abcCust, quoteMode: 'B2B_PROJECT', taxInclusive: false, minMarginFloorPct: 15, b2bMarginOverride20: true });
 assert(b2bOverride20Eval.taxableTotal === round2(b2bOverride20Eval.totalCost * 1.2), 'B2B 20% override taxable must equal cost * 1.20');
 assert(Math.abs(b2bOverride20Eval.marginPct - 20.0) <= 0.01, `B2B 20% override marginPct expected 20.00%, got ${b2bOverride20Eval.marginPct}`);
 
 kv('QR Matrix (DRAFT/QUOTED/ACC/JOB/INV/PAID/B2B)', 'ALL 7 PASSED');
 kv('Zero Dues -> Partial Invoice Due', `${zeroDues[0].balance} -> ${derivedAfterPartial}`);
-kv('Clone ABC + 4% -> Safe Counter', `${clone4Eval.trafficLight} (${clone4Eval.marginPct}%) -> ${cloneSafeEval.trafficLight} (${cloneSafeEval.marginPct}%)`);
+kv('Clone ABC + 4% (Floor 25) -> Safe Counter', `${clone4Eval.trafficLight} (${clone4Eval.marginPct}%) -> ${cloneSafeEval.trafficLight} (${cloneSafeEval.marginPct}%)`);
 kv('B2B 20% Margin Override', `${formatINR(b2bOverride20Eval.taxableTotal, 0)} (${b2bOverride20Eval.marginPct.toFixed(2)}%)`);
+
+// ─── SCENARIO 9: Portal PublicQuote, Paise Split Payments, Upsell & Guards ───
+hr('SCENARIO 9 — PublicQuote Safety, Paise Split Payments, Dropdowns & Invoice Guard');
+
+const FORBIDDEN_PUBLIC_KEYS = new Set([
+  'materialCost', 'labourCost', 'otherCost', 'lineCost', 'lineProfit',
+  'profit', 'netProfit', 'marginPct', 'profitPctOnCost', 'minMarginPct',
+  'minMarginFloorPct', 'floor', 'b2bMarginOverride20', 'totalCost',
+  'maxSafeDiscountAmount', 'maxSafeDiscountPct',
+]);
+
+function scanNoForbiddenKeys(obj: unknown, path = 'root') {
+  if (!obj || typeof obj !== 'object') return;
+  if (Array.isArray(obj)) {
+    obj.forEach((item, idx) => scanNoForbiddenKeys(item, `${path}[${idx}]`));
+    return;
+  }
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    assert(!FORBIDDEN_PUBLIC_KEYS.has(k), `Forbidden key "${k}" found at ${path}.${k}`);
+    scanNoForbiddenKeys(v, `${path}.${k}`);
+  }
+}
+
+const pubB2b = toPublicQuote(b2bDeal, '2026-12-13T00:00:00.000Z');
+scanNoForbiddenKeys(pubB2b);
+assert(pubB2b.payment.showQr === false, 'PublicQuote B2B must have showQr=false');
+
+const pubPaid = toPublicQuote(fullBalRes.deal, '2026-12-13T00:00:00.000Z');
+scanNoForbiddenKeys(pubPaid);
+assert(pubPaid.payment.showQr === false, 'PublicQuote PAID must have showQr=false');
+
+// 3 split payments in paise summing exactly to 20,000.00
+const invForSplit = { ...quotedDeal, status: 'INVOICED' as const, invoiceNumber: 'INV-SPLIT-1' };
+const sp1 = recordDealPayment(invForSplit, 3333.33, 'advance');
+assert(sp1.ok, 'Split 1 ok');
+if (!sp1.ok) throw new Error(sp1.error);
+const sp2 = recordDealPayment(sp1.deal, 3333.33, 'balance');
+assert(sp2.ok, 'Split 2 ok');
+if (!sp2.ok) throw new Error(sp2.error);
+const sp3 = recordDealPayment(sp2.deal, 13333.34, 'balance');
+assert(sp3.ok && sp3.deal.balanceDue === 0 && sp3.deal.status === 'PAID', '3 split payments must sum to 20,000.00 with 0 residue and PAID status');
+
+// Upsell checks line-item SKUs only (includedItemsText mentioning AMF-01 does not count)
+const dgWithMention: QuoteLineInput = { ...b2bLine, includedItemsText: 'Wiring ready for AMF-01' };
+assert(getUpsellSuggestions([dgWithMention]).some((u) => u.missingSku === 'AMF-01'), 'Upsell must check line SKUs only, not includedItemsText');
+const amfItem = findAnyCatalogItem('AMF-01')!;
+const amfLine: QuoteLineInput = { id: 'amf-1', sku: 'AMF-01', qty: 1, materialCost: amfItem.materialCost, labourCost: 0, otherCost: 0, sellPrice: amfItem.sellPrice };
+assert(getUpsellSuggestions([dgWithMention, amfLine]).length === 0, 'Upsell must disappear once AMF-01 line is added');
+
+// Dropdown catalog counts
+assert(getDropdownCatalogForMode('B2C_FAST').length === 5, 'B2C dropdown must have top 5 items');
+assert(getDropdownCatalogForMode('B2B_PROJECT').map((c) => c.sku).join(',') === 'DG-125,DG-250,AMF-01,DG-RENT-125', 'B2B dropdown must have exact 4 items');
+
+// Invoice PDF guard below INVOICED
+let invoiceGuardThrew = false;
+try {
+  generateInvoicePdf({
+    invoiceNumber: 'INV-BAD',
+    status: 'JOB',
+    customer: cust1,
+    evaluation: b2cEval,
+    advanceReceived: 0,
+    variationTotal: 0,
+    balanceDue: b2cEval.grandTotal,
+  });
+} catch {
+  invoiceGuardThrew = true;
+}
+assert(invoiceGuardThrew, 'generateInvoicePdf must refuse status below INVOICED');
+
+kv('PublicQuote deep scan + B2B/PAID', 'PASSED (0 forbidden keys)');
+kv('3-split paise payments', '20,000.00 -> 0.00 PAID');
+kv('Dropdowns (B2C 5 / B2B 4) & Invoice Guard', 'PASSED');
 
 // ─── SCENARIO 8: Sanitizer SKU Whitelist & Zero Cost/Price in Gemini Prompt ───
 hr('SCENARIO 8 — Sanitizer Rejects Unknown SKUs & Prompt Has No Costs/Prices');

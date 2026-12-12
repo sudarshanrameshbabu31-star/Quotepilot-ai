@@ -414,6 +414,21 @@ export function parseCommandsWithFallback(
     });
   }
 
+  // 6b. Explicit extra wire: "20 metres extra wire" / "extra wire 15m" (never guess without explicit length)
+  const extraWireMatch =
+    clean.match(/(\d{1,4})\s*(?:m|mtrs?|meters?|metres?)\s+extra\s+wire\b/i) ??
+    clean.match(/\bextra\s+wire\s+(?:of\s+)?(\d{1,4})\s*(?:m|mtrs?|meters?|metres?)\b/i);
+  if (extraWireMatch) {
+    const qty = Math.max(1, parseInt(extraWireMatch[1], 10));
+    commands.push({
+      type: 'add_item',
+      sku: 'CAB-4SQ',
+      qty,
+      itemQuery: 'Additional Wire Charges (Modified Layout)',
+    });
+    return { commands, detectedLanguage, detected_language, confidence: 0.92 };
+  }
+
   // 7. Extract catalog items (longest alias first; supports ASCII & Tamil/Hindi)
   const aliasPairs: { alias: string; sku: string }[] = [];
   for (const item of ALL_CATALOG_ITEMS) {
