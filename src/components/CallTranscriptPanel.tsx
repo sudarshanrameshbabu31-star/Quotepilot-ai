@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Mic, MicOff, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { ArrowUp, ChevronRight, Mic, MicOff, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { detectSpokenLanguage } from '@/lib/fallbackParser';
 
 export type SpeechLocaleChoice = 'auto' | 'en-IN' | 'ta-IN' | 'hi-IN';
@@ -112,6 +112,9 @@ interface CallTranscriptPanelProps {
   feed: CopilotFeedItem[];
   onRunTranscript: (text: string) => Promise<void>;
   onRunAudio?: (payload: AudioSubmitPayload) => Promise<void>;
+  quoteLineCount?: number;
+  quoteTotalFormatted?: string;
+  onContinueToQuote?: () => void;
 }
 
 const LANG_LABEL: Record<'en' | 'ta' | 'hi' | 'mixed', string> = {
@@ -172,6 +175,9 @@ export default function CallTranscriptPanel({
   feed,
   onRunTranscript,
   onRunAudio,
+  quoteLineCount = 0,
+  quoteTotalFormatted,
+  onContinueToQuote,
 }: CallTranscriptPanelProps) {
   const [inputMode, setInputMode] = useState<'sarvam' | 'wispr'>('sarvam');
   const [draft, setDraft] = useState('');
@@ -518,7 +524,7 @@ export default function CallTranscriptPanel({
   const hasText = Boolean(draft.trim() || interimText.trim());
 
   return (
-    <section className="glass-panel flex flex-col rounded-2xl overflow-hidden lg:h-[calc(100vh-96px)] min-h-[540px]">
+    <section className="glass-panel flex flex-col rounded-2xl overflow-hidden lg:h-[calc(100vh-168px)] min-h-[500px]">
       {/* ChatGPT-style Copilot Header */}
       <div className="glass-header-bar flex flex-wrap items-center justify-between gap-2 px-4 py-3 shrink-0">
         <div className="flex items-center gap-2.5">
@@ -703,6 +709,26 @@ export default function CallTranscriptPanel({
 
       {/* Bottom Floating ChatGPT-style Composer */}
       <div className="border-t border-white/75 bg-white/30 px-3.5 py-3 space-y-2 shrink-0 backdrop-blur-md">
+        {chronologicalFeed.length > 0 && quoteLineCount > 0 && onContinueToQuote && (
+          <div className="glass-sub flex flex-wrap items-center justify-between gap-2 rounded-xl border-indigo-200/80 px-3 py-2">
+            <div className="text-xs font-semibold text-slate-800">
+              Quote generated:{' '}
+              <span className="font-bold text-indigo-700 tabular-nums">
+                {quoteLineCount} {quoteLineCount === 1 ? 'item' : 'items'}
+                {quoteTotalFormatted ? ` · ${quoteTotalFormatted}` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onContinueToQuote}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_6px_16px_-3px_rgba(79,70,229,0.42)] transition hover:brightness-110 active:scale-[0.98]"
+            >
+              <span>Review Line Items</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {isRecording && (
           <div className="rounded-xl border border-rose-200/90 bg-gradient-to-r from-rose-50/90 via-indigo-50/80 to-blue-50/85 backdrop-blur-md px-3 py-2">
             <div className="flex items-center justify-between text-[11px] font-semibold text-rose-900">
