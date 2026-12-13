@@ -2,18 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Cpu,
   FileText,
   BookOpen,
-  Trash2,
-  Undo2,
-  ShieldCheck,
   Smartphone,
-  KeyRound,
-  Menu,
-  ChevronDown,
+  X,
 } from 'lucide-react';
-import { getSellerForMode, QuoteMode } from '@/data/catalog';
+import { QuoteMode } from '@/data/catalog';
 import {
   ALL_CUSTOMERS,
   B2B_CUSTOMERS,
@@ -90,6 +84,7 @@ import ApiKeysModal, {
 import NewCustomerModal, { inferStateFromGstin } from '@/components/NewCustomerModal';
 import TopNav from '@/components/quote/TopNav';
 import GrandTotalBar from '@/components/quote/GrandTotalBar';
+import ChangeHistoryPanel, { ChangeHistoryItem } from '@/components/quote/ChangeHistoryPanel';
 
 const CUSTOM_CUSTOMERS_KEY = 'bolquote_custom_customers_v1';
 
@@ -196,6 +191,14 @@ interface ModeDraftState {
     includesGst: boolean;
   } | null>(null);
   const [undoStack, setUndoStack] = useState<QuoteSnapshot[]>([]);
+  const [changeHistory, setChangeHistory] = useState<ChangeHistoryItem<QuoteSnapshot>[]>([]);
+  const [historySidebarOpen, setHistorySidebarOpen] = useState(false);
+  const [historyRecordingEnabled, setHistoryRecordingEnabled] = useState(true);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
 
   const [disambiguationMatches, setDisambiguationMatches] = useState<CustomerProfile[]>([]);
   const [pendingMissingPrompt, setPendingMissingPrompt] = useState<string | null>(null);
@@ -214,7 +217,20 @@ interface ModeDraftState {
   const [sessionSarvamKey, setSessionSarvamKey] = useState('');
   const [apiKeysModalOpen, setApiKeysModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!workspaceOpen && !historySidebarOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWorkspaceOpen(false);
+        setHistorySidebarOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [workspaceOpen, historySidebarOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -263,6 +279,16 @@ interface ModeDraftState {
     } catch {
       // Ignore storage errors
     }
+    try {
+      const savedRec = window.localStorage.getItem('bolquote_history_recording_enabled');
+      if (savedRec === 'false') setHistoryRecordingEnabled(false);
+      const savedTheme = window.localStorage.getItem('bolquote_theme');
+      if (savedTheme === 'dark' || savedTheme === 'light') {
+        setTheme(savedTheme);
+      }
+    } catch {
+      // Ignore storage errors
+    }
     const loaded = loadDeals();
     dealsRef.current = loaded;
     setAllDeals(loaded);
@@ -283,8 +309,6 @@ interface ModeDraftState {
       setFinalTotal(active.finalTotal);
     }
   }, []);
-
-  const activeSeller = useMemo(() => getSellerForMode(quoteMode), [quoteMode]);
 
   const allCustomersList = useMemo(
     () => [...ALL_CUSTOMERS, ...customCustomers],
@@ -516,11 +540,10 @@ interface ModeDraftState {
     [isMuted, detectedLanguage, sessionSarvamKey]
   );
 
-  // ─── Undo ─────────────────────────────────────────────────────────────────
-  const pushUndoSnapshot = useCallback(() => {
-    setUndoStack((prev) => [
-      ...prev.slice(-14),
-      {
+  // ─── Undo & Change History ────────────────────────────────────────────────
+  const pushUndoSnapshot = useCallback(
+    (title = 'Quote updated', detail?: string) => {
+      const snapshot: QuoteSnapshot = {
         customerId: selectedCustomerId,
         lines,
         extraExpenses,
@@ -529,34 +552,80 @@ interface ModeDraftState {
         discountAmount,
         finalTotal,
         advisoryOffer,
-      },
-    ]);
-  }, [
-    selectedCustomerId,
-    lines,
-    extraExpenses,
-    taxInclusive,
-    discountPct,
-    discountAmount,
-    finalTotal,
-    advisoryOffer,
-  ]);
+      };
+      setUndoStack((prev) => [...prev.slice(-14), snapshot]);
+      if (historyRecordingEnabled) {
+        setChangeHistory((prev) => [
+          {
+            id: `chg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title,
+            detail:
+              detail ??
+              `${formatCustomerLabel(selectedCustomer)} · ${evaluation.lines.length} line(s)`,
+            timestamp: new Date().toISOString(),
+            totalBefore: evaluation.grandTotal,
+            lineCountBefore: evaluation.lines.length,
+            snapshot,
+          },
+          ...prev.slice(0, 39),
+        ]);
+      }
+    },
+    [
+      selectedCustomerId,
+      selectedCustomer,
+      lines,
+      extraExpenses,
+      taxInclusive,
+      discountPct,
+      discountAmount,
+      finalTotal,
+      advisoryOffer,
+      evaluation.grandTotal,
+      evaluation.lines.length,
+      historyRecordingEnabled,
+    ]
+  );
+
+  const applyQuoteSnapshot = useCallback((snap: QuoteSnapshot) => {
+    setSelectedCustomerId(snap.customerId);
+    setLines(snap.lines);
+    setExtraExpenses(snap.extraExpenses);
+    setTaxInclusive(snap.taxInclusive);
+    setDiscountPct(snap.discountPct);
+    setDiscountAmount(snap.discountAmount);
+    setWhatIfDiscount(null);
+    setFinalTotal(snap.finalTotal);
+    setAdvisoryOffer(snap.advisoryOffer);
+  }, []);
 
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return false;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack((s) => s.slice(0, -1));
-    setSelectedCustomerId(prev.customerId);
-    setLines(prev.lines);
-    setExtraExpenses(prev.extraExpenses);
-    setTaxInclusive(prev.taxInclusive);
-    setDiscountPct(prev.discountPct);
-    setDiscountAmount(prev.discountAmount);
-    setWhatIfDiscount(null);
-    setFinalTotal(prev.finalTotal);
-    setAdvisoryOffer(prev.advisoryOffer);
+    applyQuoteSnapshot(prev);
+    if (historyRecordingEnabled) {
+      setChangeHistory((hist) => [
+        {
+          id: `chg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: 'Reverted last change (Undo)',
+          detail: `${prev.lines.length} line(s) restored`,
+          timestamp: new Date().toISOString(),
+        },
+        ...hist.slice(0, 39),
+      ]);
+    }
     return true;
-  }, [undoStack]);
+  }, [undoStack, applyQuoteSnapshot, historyRecordingEnabled]);
+
+  const handleRestoreSnapshot = useCallback(
+    (item: ChangeHistoryItem<QuoteSnapshot>) => {
+      if (!item.snapshot) return;
+      pushUndoSnapshot('Checkpoint before restore', `Restoring: ${item.title}`);
+      applyQuoteSnapshot(item.snapshot);
+    },
+    [pushUndoSnapshot, applyQuoteSnapshot]
+  );
 
   // ─── Rate decision ────────────────────────────────────────────────────────
   const applyRateDecision = useCallback(
@@ -645,6 +714,7 @@ interface ModeDraftState {
     persistDeal(newDeal);
     setIsPreview(true);
     setActiveTab('channel');
+    setWorkspaceOpen(true);
 
     // Save to saved quotes list
     const entry: SavedQuote = {
@@ -700,6 +770,7 @@ interface ModeDraftState {
     await channel.sendQuote(payload);
     setSentPayload(payload);
     setActiveTab('channel');
+    setWorkspaceOpen(true);
 
     speakReply(
       updated.quoteMode === 'B2B_PROJECT'
@@ -868,8 +939,8 @@ interface ModeDraftState {
         handleSwitchQuoteMode(cmds[0].quoteMode);
         const reply =
           cmds[0].quoteMode === 'B2B_PROJECT'
-            ? 'Switched to B2B / Project mode (Shakti Power Systems).'
-            : 'Switched to B2C / Retail mode (Solar Tech).';
+            ? 'Switched to B2B / Project mode.'
+            : 'Switched to B2C / Retail mode.';
         speakReply(reply, data.parsed.detectedLanguage);
         setFeed((prev) => [
           { id: `fd-${Date.now()}`, spokenText: text, replyText: reply, detectedLanguage: data.parsed.detectedLanguage, engine: data.engine, timestamp: new Date().toISOString() },
@@ -966,6 +1037,7 @@ interface ModeDraftState {
 
       if (cmds[0].type === 'who_owes') {
         setActiveTab('khata');
+        setWorkspaceOpen(true);
         const balances = computeAllDerivedDues(allDeals, ALL_CUSTOMERS).filter(
           (b) => b.balance > 0
         );
@@ -998,7 +1070,7 @@ interface ModeDraftState {
         return;
       }
 
-      pushUndoSnapshot();
+      pushUndoSnapshot('Voice quote update', text);
 
       let nextCustomer = selectedCustomer;
       let nextMode = quoteMode;
@@ -1495,6 +1567,8 @@ interface ModeDraftState {
     setB2bMarginOverride20(false);
     setClonedPriceCheck(null);
     setPendingMoneyAction(null);
+    setUndoStack([]);
+    setChangeHistory([]);
     dealsRef.current = [];
   };
 
@@ -1533,7 +1607,6 @@ interface ModeDraftState {
   return (
     <div className="min-h-screen text-slate-900">
       <TopNav
-        activeSeller={activeSeller}
         quoteMode={quoteMode}
         onSwitchQuoteMode={handleSwitchQuoteMode}
         engineMode={engineMode}
@@ -1541,18 +1614,66 @@ interface ModeDraftState {
         sessionApiKey={sessionApiKey}
         sessionSarvamKey={sessionSarvamKey}
         menuOpen={menuOpen}
-        onToggleMenu={() => setMenuOpen((v) => !v)}
+        onToggleMenu={() => {
+          setHistorySidebarOpen(false);
+          setMenuOpen((v) => !v);
+        }}
         onCloseMenu={() => setMenuOpen(false)}
         onOpenApiKeys={() => setApiKeysModalOpen(true)}
         onUndo={handleUndo}
         undoCount={undoStack.length}
         onClearData={handleClearData}
         menuRef={menuRef}
+        workspaceOpen={workspaceOpen}
+        activeTab={activeTab}
+        onOpenSection={(tab) => {
+          setActiveTab(tab);
+          setWorkspaceOpen(true);
+        }}
+        quoteLineCount={evaluation.lines.length}
+        quoteTotalFormatted={
+          evaluation.lines.length > 0 ? formatINR(evaluation.grandTotal, 0) : undefined
+        }
+        dealStatus={deal?.status}
+        ledgerCount={ledgerEntries.length}
+        totalReceivableFormatted={
+          totalReceivable > 0 ? formatINR(totalReceivable, 0) : undefined
+        }
+        historySidebarOpen={historySidebarOpen}
+        onToggleHistorySidebar={() => {
+          setMenuOpen(false);
+          setHistorySidebarOpen((prev) => !prev);
+        }}
+        historyCount={changeHistory.length}
+        historyRecordingEnabled={historyRecordingEnabled}
+        theme={theme}
+        onToggleTheme={() => {
+          setTheme((prev) => {
+            const next = prev === 'dark' ? 'light' : 'dark';
+            try {
+              window.localStorage.setItem('bolquote_theme', next);
+            } catch {
+              // Ignore storage errors
+            }
+            return next;
+          });
+        }}
+        onToggleHistoryRecording={() => {
+          setHistoryRecordingEnabled((prev) => {
+            const next = !prev;
+            try {
+              window.localStorage.setItem('bolquote_history_recording_enabled', String(next));
+            } catch {
+              // Ignore storage errors
+            }
+            return next;
+          });
+        }}
       />
 
       {/* Disambiguation / Missing Price / Money Confirmation */}
       {(disambiguationMatches.length > 0 || pendingMissingPrompt || pendingMoneyAction) && (
-        <div className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6 space-y-2">
+        <div className="mx-auto max-w-[1600px] px-4 pt-3 sm:px-6 space-y-2">
           {pendingMoneyAction && (
             <div className="glass-panel flex flex-wrap items-center justify-between gap-2 rounded-xl border-amber-300 bg-amber-50/95 px-4 py-2.5 text-xs text-amber-950">
               <span className="font-bold">{pendingMoneyAction.label}</span>
@@ -1604,217 +1725,286 @@ interface ModeDraftState {
         </div>
       )}
 
-      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-4 pt-5 pb-24 lg:pb-6 sm:px-6 lg:grid-cols-12">
-        <div className="lg:col-span-4 lg:sticky lg:top-[76px] lg:self-start">
-          <CallTranscriptPanel
-            language={language}
-            onLanguageChange={setLanguage}
-            detectedLanguage={detectedLanguage}
-            onDetectedLanguageChange={setDetectedLanguage}
-            syncedTranscript={syncedTranscript}
-            isMuted={isMuted}
-            onToggleMute={() => setIsMuted((m) => !m)}
-            sarvamApiKey={sessionSarvamKey}
-            onReadAloud={(text, lang) => speakReply(text, lang, true)}
-            isAnalyzing={isAnalyzing}
-            feed={feed}
-            onRunTranscript={handleRunTranscript}
-            onRunAudio={handleRunAudio}
-          />
-        </div>
-
-        <div className="space-y-4 lg:col-span-8">
-          <GrandTotalBar evaluation={evaluation} />
-          <MarginCoachBanner
-            evaluation={evaluation}
-            staleItems={staleItems}
-            appliedInterpretation={appliedInterpretation}
-            whatIfEvaluation={whatIfEvaluation}
-            whatIfLabel={whatIfDiscount?.label ?? null}
-            onClearWhatIf={() => setWhatIfDiscount(null)}
-            onApplySafeCounter={(_pct, maxSafeAmt) => {
-              pushUndoSnapshot();
-              setWhatIfDiscount(null);
-              setFinalTotal(null);
-              setDiscountPct(null);
-              setDiscountAmount(maxSafeAmt);
-            }}
-            onRateDecision={applyRateDecision}
-            onUpdateAllStaleRates={handleUpdateAllStaleRates}
-            onApplyCounterOffer={(amt) => {
-              pushUndoSnapshot();
-              setWhatIfDiscount(null);
-              setDiscountPct(null);
-              setDiscountAmount(null);
-              setFinalTotal(amt);
-            }}
-          />
-
-          {/* Segmented Glass Workspace Tabs */}
-          <GlassTabBar
-            activeId={activeTab}
-            onChange={setActiveTab}
-            tabs={[
-              {
-                id: 'quote',
-                label: 'Quote & Job Costing',
-                icon: <FileText className="h-3.5 w-3.5" />,
-                badge:
-                  evaluation.lines.length > 0
-                    ? { text: String(evaluation.lines.length), tone: 'blue' }
-                    : undefined,
-              },
-              {
-                id: 'channel',
-                label: 'Deal & WhatsApp',
-                icon: <Smartphone className="h-3.5 w-3.5" />,
-                badge:
-                  deal && deal.status !== 'DRAFT'
-                    ? { text: deal.status, tone: 'blue' }
-                    : undefined,
-              },
-              {
-                id: 'khata',
-                label: `Customer Dues (${ledgerEntries.length})`,
-                icon: <BookOpen className="h-3.5 w-3.5" />,
-                badge:
-                  totalReceivable > 0
-                    ? { text: formatINR(totalReceivable, 0), tone: 'rose' }
-                    : undefined,
-              },
-            ]}
-          />
-
-          {activeTab === 'quote' && (
-            <QuoteWorkspace
-              quoteMode={quoteMode}
-              b2bFloorPct={b2bFloorPct}
-              onChangeB2bFloorPct={setB2bFloorPct}
-              b2bMarginOverride20={b2bMarginOverride20}
-              onToggleB2bMarginOverride20={setB2bMarginOverride20}
-              clonedPriceCheck={clonedPriceCheck}
-              onKeepOldClonedPrices={() => setClonedPriceCheck(null)}
-              onUseCurrentClonedPrices={() => {
-                pushUndoSnapshot();
-                setLines((prev) =>
-                  prev.map((l) => {
-                    const cur = catalogLookup(l.sku);
-                    return cur ? { ...l, sellPrice: cur.sellPrice } : l;
-                  })
-                );
-                setClonedPriceCheck(null);
-              }}
-              paymentRequest={paymentRequest}
-              customer={selectedCustomer}
-              customers={modeCustomersList}
-              onSelectCustomer={setSelectedCustomerId}
-              onOpenNewCustomer={() => setNewCustomerModalOpen(true)}
-              pendingUdhaar={pendingUdhaar}
-              lines={lines}
-              onUpdateLines={setLines}
-              extraExpenses={extraExpenses}
-              onUpdateExtraExpenses={setExtraExpenses}
-              taxInclusive={taxInclusive}
-              onToggleTaxInclusive={(inc) => {
-                pushUndoSnapshot();
-                setTaxInclusive(inc);
-              }}
-              discountPct={discountPct}
-              discountAmount={discountAmount}
-              onUpdateDiscount={({ pct, amount }) => {
-                pushUndoSnapshot();
-                setWhatIfDiscount(null);
-                setFinalTotal(null);
-                setDiscountPct(pct);
-                setDiscountAmount(amount);
-              }}
-              finalTotal={finalTotal}
-              onClearFinalTotal={() => setFinalTotal(null)}
-              onSetFinalTotal={(amt) => {
-                pushUndoSnapshot();
-                setFinalTotal(amt);
-              }}
-              evaluation={evaluation}
-              quoteNumber={quoteNumber}
-              isPreview={isPreview}
-              onGenerateQuote={handleGenerateQuote}
-              onQrDataUrl={setQrDataUrl}
-              onLoadQuickDemo={() => {
-                const sample = TRY_SAYING_CHIPS[0];
-                setSyncedTranscript({ text: sample.text, id: Date.now() });
-                handleRunTranscript(sample.text);
-              }}
-              onQuoteSaved={() => {
-                // Handled internally via onGenerateQuote
-              }}
-            />
-          )}
-
-          {activeTab === 'channel' && (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
-              <div className="xl:col-span-7">
-                <DealLifecyclePanel
-                  deal={deal}
-                  evaluation={evaluation}
-                  customer={selectedCustomer}
-                  quoteNumber={quoteNumber}
-                  qrDataUrl={qrDataUrl}
-                  isPreview={isPreview}
-                  onConfirmSend={handleConfirmSend}
-                  onRecordAdvance={handleRecordAdvance}
-                  onCreateInvoice={handleCreateInvoice}
-                  onAddVariation={handleAddVariation}
-                  onDownloadPdf={() =>
-                    generateQuotationPdf({
-                      quoteNumber,
-                      customer: selectedCustomer,
-                      evaluation,
-                      qrDataUrl: paymentRequest?.showQr ? qrDataUrl : undefined,
-                      paymentRequest,
-                    })
-                  }
-                  onOpenWhatsApp={handleOpenWhatsApp}
-                />
-              </div>
-              <div className="xl:col-span-5">
-                <SimulatedWhatsApp
-                  deal={deal}
-                  sentPayload={sentPayload}
-                  onCustomerAccepted={handleCustomerAccepted}
-                  onCustomerRejected={handleCustomerRejected}
-                />
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'khata' && (
-            <KhataLedger
-              entries={ledgerEntries}
-              deals={allDeals}
-              customers={allCustomersList}
-              savedQuotes={savedQuotes}
-              onAddEntry={(params) => {
-                const cust =
-                  SEED_CUSTOMERS.find((c) => c.id === params.customerId) ?? SEED_CUSTOMERS[0];
-                const newEntry: LedgerEntry = {
-                  id: `led-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                  customerId: cust.id,
-                  customerLabel: formatCustomerLabel(cust),
-                  type: params.type,
-                  amount: params.amount,
-                  note: params.note,
-                  createdAt: new Date().toISOString(),
-                };
-                setLedgerEntries((prev) => {
-                  const next = [...prev, newEntry];
-                  saveLedgerEntries(next);
-                  return next;
-                });
-              }}
-            />
-          )}
-        </div>
+      <main className="mx-auto max-w-[1600px] px-4 pt-4 pb-6 sm:px-6">
+        <CallTranscriptPanel
+          language={language}
+          onLanguageChange={setLanguage}
+          detectedLanguage={detectedLanguage}
+          onDetectedLanguageChange={setDetectedLanguage}
+          syncedTranscript={syncedTranscript}
+          isMuted={isMuted}
+          onToggleMute={() => setIsMuted((m) => !m)}
+          sarvamApiKey={sessionSarvamKey}
+          onReadAloud={(text, lang) => speakReply(text, lang, true)}
+          isAnalyzing={isAnalyzing}
+          feed={feed}
+          onRunTranscript={handleRunTranscript}
+          onRunAudio={handleRunAudio}
+        />
       </main>
+
+      {/* Left Navbar Slide-Out Change History Drawer (click to show, re-click to hide) */}
+      {historySidebarOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setHistorySidebarOpen(false)}
+          className="fixed inset-0 z-20 bg-slate-900/10 backdrop-blur-[2px]"
+        />
+      )}
+      <div
+        aria-hidden={!historySidebarOpen}
+        className={`fixed top-[68px] bottom-3 left-3 sm:left-5 z-30 w-[calc(100vw-1.5rem)] sm:w-[360px] transition-all duration-200 ease-out ${
+          historySidebarOpen
+            ? 'translate-x-0 opacity-100 visible'
+            : '-translate-x-[110%] opacity-0 invisible pointer-events-none'
+        }`}
+      >
+        <ChangeHistoryPanel
+          items={changeHistory}
+          undoCount={undoStack.length}
+          onUndo={handleUndo}
+          onRestoreSnapshot={handleRestoreSnapshot}
+          currentCustomerLabel={formatCustomerLabel(selectedCustomer)}
+          currentLineCount={evaluation.lines.length}
+          currentGrandTotal={evaluation.grandTotal}
+          historyRecordingEnabled={historyRecordingEnabled}
+          onToggleHistoryRecording={() => {
+            setHistoryRecordingEnabled((prev) => {
+              const next = !prev;
+              try {
+                window.localStorage.setItem(
+                  'bolquote_history_recording_enabled',
+                  String(next)
+                );
+              } catch {
+                // Ignore storage errors
+              }
+              return next;
+            });
+          }}
+          onCollapseSidebar={() => setHistorySidebarOpen(false)}
+        />
+      </div>
+
+      {/* Menu-triggered Glass Drawer for Quote, Deal/WhatsApp & Customer Dues */}
+      {workspaceOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/20 backdrop-blur-sm"
+          onClick={() => setWorkspaceOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Workspace sections"
+            onClick={(e) => e.stopPropagation()}
+            className="glass-popover flex h-full w-full max-w-5xl flex-col border-l border-white/85 text-slate-900 shadow-2xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/75 bg-white/45 px-4 py-3 backdrop-blur-xl sm:px-6">
+              <GlassTabBar
+                activeId={activeTab}
+                onChange={setActiveTab}
+                tabs={[
+                  {
+                    id: 'quote',
+                    label: 'Quote & Job Costing',
+                    icon: <FileText className="h-3.5 w-3.5" />,
+                    badge:
+                      evaluation.lines.length > 0
+                        ? { text: String(evaluation.lines.length), tone: 'blue' }
+                        : undefined,
+                  },
+                  {
+                    id: 'channel',
+                    label: 'Deal & WhatsApp',
+                    icon: <Smartphone className="h-3.5 w-3.5" />,
+                    badge:
+                      deal && deal.status !== 'DRAFT'
+                        ? { text: deal.status, tone: 'blue' }
+                        : undefined,
+                  },
+                  {
+                    id: 'khata',
+                    label: `Customer Dues (${ledgerEntries.length})`,
+                    icon: <BookOpen className="h-3.5 w-3.5" />,
+                    badge:
+                      totalReceivable > 0
+                        ? { text: formatINR(totalReceivable, 0), tone: 'rose' }
+                        : undefined,
+                  },
+                ]}
+              />
+
+              <button
+                type="button"
+                onClick={() => setWorkspaceOpen(false)}
+                className="neu-btn min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Back to Chat</span>
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+              <GrandTotalBar evaluation={evaluation} />
+              <MarginCoachBanner
+                evaluation={evaluation}
+                staleItems={staleItems}
+                appliedInterpretation={appliedInterpretation}
+                whatIfEvaluation={whatIfEvaluation}
+                whatIfLabel={whatIfDiscount?.label ?? null}
+                onClearWhatIf={() => setWhatIfDiscount(null)}
+                onApplySafeCounter={(_pct, maxSafeAmt) => {
+                  pushUndoSnapshot('Applied safe counter-offer');
+                  setWhatIfDiscount(null);
+                  setFinalTotal(null);
+                  setDiscountPct(null);
+                  setDiscountAmount(maxSafeAmt);
+                }}
+                onRateDecision={applyRateDecision}
+                onUpdateAllStaleRates={handleUpdateAllStaleRates}
+                onApplyCounterOffer={(amt) => {
+                  pushUndoSnapshot('Applied counter-offer total');
+                  setWhatIfDiscount(null);
+                  setDiscountPct(null);
+                  setDiscountAmount(null);
+                  setFinalTotal(amt);
+                }}
+              />
+
+              {activeTab === 'quote' && (
+                <QuoteWorkspace
+                  quoteMode={quoteMode}
+                  b2bFloorPct={b2bFloorPct}
+                  onChangeB2bFloorPct={setB2bFloorPct}
+                  b2bMarginOverride20={b2bMarginOverride20}
+                  onToggleB2bMarginOverride20={setB2bMarginOverride20}
+                  clonedPriceCheck={clonedPriceCheck}
+                  onKeepOldClonedPrices={() => setClonedPriceCheck(null)}
+                  onUseCurrentClonedPrices={() => {
+                    pushUndoSnapshot('Updated cloned item prices');
+                    setLines((prev) =>
+                      prev.map((l) => {
+                        const cur = catalogLookup(l.sku);
+                        return cur ? { ...l, sellPrice: cur.sellPrice } : l;
+                      })
+                    );
+                    setClonedPriceCheck(null);
+                  }}
+                  paymentRequest={paymentRequest}
+                  customer={selectedCustomer}
+                  customers={modeCustomersList}
+                  onSelectCustomer={setSelectedCustomerId}
+                  onOpenNewCustomer={() => setNewCustomerModalOpen(true)}
+                  pendingUdhaar={pendingUdhaar}
+                  lines={lines}
+                  onUpdateLines={setLines}
+                  extraExpenses={extraExpenses}
+                  onUpdateExtraExpenses={setExtraExpenses}
+                  taxInclusive={taxInclusive}
+                  onToggleTaxInclusive={(inc) => {
+                    pushUndoSnapshot(
+                      inc ? 'Switched to GST inclusive' : 'Switched to GST exclusive'
+                    );
+                    setTaxInclusive(inc);
+                  }}
+                  discountPct={discountPct}
+                  discountAmount={discountAmount}
+                  onUpdateDiscount={({ pct, amount }) => {
+                    pushUndoSnapshot('Updated quote discount');
+                    setWhatIfDiscount(null);
+                    setFinalTotal(null);
+                    setDiscountPct(pct);
+                    setDiscountAmount(amount);
+                  }}
+                  finalTotal={finalTotal}
+                  onClearFinalTotal={() => setFinalTotal(null)}
+                  onSetFinalTotal={(amt) => {
+                    pushUndoSnapshot('Set custom final total');
+                    setFinalTotal(amt);
+                  }}
+                  evaluation={evaluation}
+                  quoteNumber={quoteNumber}
+                  isPreview={isPreview}
+                  onGenerateQuote={handleGenerateQuote}
+                  onQrDataUrl={setQrDataUrl}
+                  onLoadQuickDemo={() => {
+                    const sample = TRY_SAYING_CHIPS[0];
+                    setSyncedTranscript({ text: sample.text, id: Date.now() });
+                    handleRunTranscript(sample.text);
+                  }}
+                  onQuoteSaved={() => {
+                    // Handled internally via onGenerateQuote
+                  }}
+                />
+              )}
+
+              {activeTab === 'channel' && (
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
+                  <div className="xl:col-span-7">
+                    <DealLifecyclePanel
+                      deal={deal}
+                      evaluation={evaluation}
+                      customer={selectedCustomer}
+                      quoteNumber={quoteNumber}
+                      qrDataUrl={qrDataUrl}
+                      isPreview={isPreview}
+                      onConfirmSend={handleConfirmSend}
+                      onRecordAdvance={handleRecordAdvance}
+                      onCreateInvoice={handleCreateInvoice}
+                      onAddVariation={handleAddVariation}
+                      onDownloadPdf={() =>
+                        generateQuotationPdf({
+                          quoteNumber,
+                          customer: selectedCustomer,
+                          evaluation,
+                          qrDataUrl: paymentRequest?.showQr ? qrDataUrl : undefined,
+                          paymentRequest,
+                        })
+                      }
+                      onOpenWhatsApp={handleOpenWhatsApp}
+                    />
+                  </div>
+                  <div className="xl:col-span-5">
+                    <SimulatedWhatsApp
+                      deal={deal}
+                      sentPayload={sentPayload}
+                      onCustomerAccepted={handleCustomerAccepted}
+                      onCustomerRejected={handleCustomerRejected}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'khata' && (
+                <KhataLedger
+                  entries={ledgerEntries}
+                  deals={allDeals}
+                  customers={allCustomersList}
+                  savedQuotes={savedQuotes}
+                  onAddEntry={(params) => {
+                    const cust =
+                      SEED_CUSTOMERS.find((c) => c.id === params.customerId) ?? SEED_CUSTOMERS[0];
+                    const newEntry: LedgerEntry = {
+                      id: `led-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                      customerId: cust.id,
+                      customerLabel: formatCustomerLabel(cust),
+                      type: params.type,
+                      amount: params.amount,
+                      note: params.note,
+                      createdAt: new Date().toISOString(),
+                    };
+                    setLedgerEntries((prev) => {
+                      const next = [...prev, newEntry];
+                      saveLedgerEntries(next);
+                      return next;
+                    });
+                  }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <ApiKeysModal
         open={apiKeysModalOpen}

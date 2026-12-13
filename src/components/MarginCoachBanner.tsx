@@ -78,7 +78,7 @@ function MarginGaugeBar({ evaluation }: { evaluation: QuoteEvaluation }) {
       </div>
 
       {/* Spectrum Track */}
-      <div className="relative mt-2.5 h-2.5 w-full rounded-full bg-slate-200/80 overflow-visible">
+      <div className="neu-well relative mt-2.5 h-3 w-full rounded-full overflow-visible">
         <div
           className="absolute inset-y-0 left-0 rounded-l-full bg-rose-300/80"
           style={{ width: `${floorPct}%` }}
@@ -382,14 +382,14 @@ export default function MarginCoachBanner({
                       <button
                         type="button"
                         onClick={() => onRateDecision(item.sku, 'same')}
-                        className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                        className="neu-btn rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-800"
                       >
                         Same
                       </button>
                       <button
                         type="button"
                         onClick={() => onRateDecision(item.sku, 'up', { percent: 5 })}
-                        className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                        className="rounded-lg border border-rose-200/90 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-500/20"
                       >
                         Up 5%
                       </button>
@@ -403,7 +403,7 @@ export default function MarginCoachBanner({
                             [item.sku]: e.target.value,
                           }))
                         }
-                        className="w-20 rounded-md border border-slate-300 px-2 py-1 text-[11px] tabular-nums"
+                        className="neu-input w-20 rounded-lg px-2 py-1 text-[11px] tabular-nums"
                       />
                       <button
                         type="button"

@@ -75,7 +75,7 @@ export default function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          'w-full max-w-md rounded-2xl border border-white/85 bg-white/95 p-5 text-slate-900 shadow-[0_24px_60px_-12px_rgba(15,23,42,0.28)] backdrop-blur-2xl',
+          'glass-popover w-full max-w-md rounded-2xl p-5 text-slate-900',
           className
         )}
       >

@@ -329,14 +329,14 @@ export default function DealLifecyclePanel({
                     value={varDesc}
                     onChange={(e) => setVarDesc(e.target.value)}
                     placeholder="Description…"
-                    className="flex-1 min-w-[140px] rounded-lg border border-slate-200/90 bg-white/85 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                    className="neu-input flex-1 min-w-[140px] rounded-xl px-2.5 py-1.5 text-xs"
                   />
                   <input
                     type="text"
                     value={varAmount}
                     onChange={(e) => setVarAmount(e.target.value)}
                     placeholder="₹ amt (neg to remove)"
-                    className="w-32 rounded-lg border border-slate-200/90 bg-white/85 px-2.5 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                    className="neu-input w-32 rounded-xl px-2.5 py-1.5 text-xs tabular-nums"
                   />
                   <button
                     type="button"
@@ -408,7 +408,7 @@ export default function DealLifecyclePanel({
               <button
                 type="button"
                 onClick={handleInvoiceDownload}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/90 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white"
+                className="neu-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-slate-800"
               >
                 <FileDown className="h-3.5 w-3.5 text-blue-600" />
                 Download Invoice PDF
@@ -443,7 +443,7 @@ export default function DealLifecyclePanel({
                     }}
                     onKeyDown={(e) => e.key === 'Enter' && handleRecordPayment()}
                     placeholder="Amount received (partial ok)…"
-                    className="w-full rounded-lg border border-slate-200/90 bg-white/85 pl-7 pr-3 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                    className="neu-input w-full rounded-xl pl-7 pr-3 py-1.5 text-xs tabular-nums"
                   />
                 </div>
                 <button

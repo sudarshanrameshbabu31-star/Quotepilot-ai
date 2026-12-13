@@ -27,7 +27,7 @@ export default function Segmented<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex rounded-xl border border-white/90 bg-white/75 p-0.5 text-xs font-bold',
+        'neu-track inline-flex rounded-xl p-0.5 text-xs font-bold',
         className
       )}
     >
@@ -41,10 +41,10 @@ export default function Segmented<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'min-h-[44px] sm:min-h-[36px] rounded-lg px-3 py-1.5 transition',
+              'min-h-[44px] sm:min-h-[36px] rounded-[10px] px-3 py-1.5 transition-all duration-200 active:scale-[0.98]',
               active
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-700 hover:text-slate-900'
+                ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-2px_rgba(79,70,229,0.42),inset_0_1px_0_rgba(255,255,255,0.4)]'
+                : 'text-slate-600 hover:text-indigo-700'
             )}
           >
             {opt.label}

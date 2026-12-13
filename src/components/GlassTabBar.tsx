@@ -78,7 +78,7 @@ export default function GlassTabBar<T extends string>({
       {/* Sliding liquid-glass pill */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute rounded-xl border border-white bg-gradient-to-b from-white/95 to-white/75 backdrop-blur-xl shadow-[0_6px_20px_-4px_rgba(37,99,235,0.22),0_2px_6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,1)] ring-1 ring-blue-500/15 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        className="pointer-events-none absolute rounded-xl border border-white bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 shadow-[0_8px_22px_-4px_rgba(79,70,229,0.45),inset_0_1px_0_rgba(255,255,255,0.45)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
         style={{
           left: pill.left,
           top: pill.top,
@@ -103,8 +103,8 @@ export default function GlassTabBar<T extends string>({
             onClick={() => onChange(tab.id)}
             className={`relative z-10 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors duration-200 active:scale-[0.98] ${
               isActive
-                ? `text-blue-700 ${!pill.ready ? 'bg-white/90 shadow-sm' : ''}`
-                : 'text-slate-600 hover:bg-white/40 hover:text-slate-900'
+                ? `text-white ${!pill.ready ? 'bg-indigo-600 shadow-sm' : ''}`
+                : 'text-slate-600 hover:bg-white/55 hover:text-indigo-700'
             }`}
           >
             {tab.icon}
@@ -112,11 +112,11 @@ export default function GlassTabBar<T extends string>({
             {tab.badge && (
               <span
                 className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition-colors duration-200 ${
-                  badgeTone === 'rose'
+                  isActive
+                    ? 'bg-white/25 text-white'
+                    : badgeTone === 'rose'
                     ? 'bg-rose-100/90 text-rose-700'
-                    : isActive
-                    ? 'bg-blue-100/90 text-blue-700'
-                    : 'bg-blue-50/90 text-blue-700'
+                    : 'bg-indigo-100/90 text-indigo-700'
                 }`}
               >
                 {tab.badge.text}

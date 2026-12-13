@@ -99,9 +99,9 @@ export default function NewCustomerModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-customer-title"
-        className="w-full max-w-md rounded-2xl border border-white/85 bg-white/95 p-5 text-slate-900 shadow-2xl"
+        className="glass-popover w-full max-w-md rounded-2xl p-5 text-slate-900"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div className="flex items-center justify-between border-b border-white/75 pb-3">
           <div className="flex items-center gap-2">
             <UserPlus className="h-4 w-4 text-blue-600" />
             <h2 id="new-customer-title" className="text-sm font-bold">
@@ -112,7 +112,7 @@ export default function NewCustomerModal({
             type="button"
             onClick={onClose}
             aria-label="Close new customer modal"
-            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+            className="rounded-lg p-1 text-slate-500 hover:bg-white/60"
           >
             <X className="h-4 w-4" />
           </button>
@@ -134,7 +134,7 @@ export default function NewCustomerModal({
                 if (error) setError(null);
               }}
               placeholder="e.g. Meena Electricals"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+              className="neu-input w-full rounded-xl px-3 py-2"
             />
           </div>
 
@@ -149,7 +149,7 @@ export default function NewCustomerModal({
                 value={area}
                 onChange={(e) => setArea(e.target.value)}
                 placeholder="e.g. Avadi, Chennai"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                className="neu-input w-full rounded-xl px-3 py-2"
               />
             </div>
             <div>
@@ -162,7 +162,7 @@ export default function NewCustomerModal({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="9840011223"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                className="neu-input w-full rounded-xl px-3 py-2"
               />
             </div>
           </div>
@@ -182,7 +182,7 @@ export default function NewCustomerModal({
               value={gstin}
               onChange={(e) => setGstin(e.target.value)}
               placeholder="33ABCDE1234F1Z5 (default state 33)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase focus:border-blue-500 focus:outline-none"
+              className="neu-input w-full rounded-xl px-3 py-2 uppercase"
             />
           </div>
 
@@ -196,23 +196,23 @@ export default function NewCustomerModal({
               value={project}
               onChange={(e) => setProject(e.target.value)}
               placeholder="e.g. 3kW Solar / CCTV"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+              className="neu-input w-full rounded-xl px-3 py-2"
             />
           </div>
 
           {error && <p className="text-rose-700 font-semibold">{error}</p>}
 
-          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+          <div className="flex justify-end gap-2 border-t border-white/75 pt-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+              className="neu-btn rounded-xl px-3 py-1.5 font-semibold text-slate-700"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700"
+              className="rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-4 py-1.5 font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:from-blue-500 hover:to-blue-700"
             >
               Save Customer
             </button>

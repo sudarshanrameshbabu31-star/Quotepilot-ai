@@ -85,7 +85,7 @@ export default function ApiKeysModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="api-keys-modal-title"
-        className="w-full max-w-md rounded-2xl border border-white/85 bg-white/90 p-5 text-slate-900 shadow-[0_24px_60px_-12px_rgba(15,23,42,0.28)] backdrop-blur-2xl"
+        className="glass-popover w-full max-w-md rounded-2xl p-5 text-slate-900"
       >
         <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
           <div className="flex items-center gap-2">
@@ -136,7 +136,7 @@ export default function ApiKeysModal({
               value={geminiKey}
               onChange={(e) => onChangeGeminiKey(e.target.value)}
               placeholder="AIza..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              className="neu-input w-full rounded-xl px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400"
             />
           </div>
 
@@ -166,23 +166,23 @@ export default function ApiKeysModal({
               value={sarvamKey}
               onChange={(e) => onChangeSarvamKey(e.target.value)}
               placeholder="Sarvam subscription key..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              className="neu-input w-full rounded-xl px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400"
             />
           </div>
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-200/80 pt-3">
+        <div className="mt-5 flex items-center justify-end gap-2 border-t border-white/70 pt-3">
           <button
             type="button"
             onClick={onClearKeys}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            className="neu-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700"
           >
             Clear
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+            className="rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-4 py-1.5 text-xs font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:from-blue-500 hover:to-blue-700"
           >
             Done
           </button>
