@@ -76,24 +76,32 @@ function QuoteCard({
         <span className="text-xs text-[#4B5B70]">Total</span>
         <span className="text-sm font-bold text-[#0E1A2B]">{formatINR(payload.grandTotal, 0)}</span>
       </div>
-      <div className="flex items-center justify-between mb-2.5 tabular-nums">
-        <span className="text-xs text-[#4B5B70]">40% Advance</span>
-        <span className="text-xs font-bold text-[#085A35]">{formatINR(payload.advance40, 0)}</span>
-      </div>
+      {payload.showQr ? (
+        <>
+          <div className="flex items-center justify-between mb-2.5 tabular-nums">
+            <span className="text-xs text-[#4B5B70]">{payload.paymentLabel}</span>
+            <span className="text-xs font-bold text-[#085A35]">{formatINR(payload.qrAmount, 0)}</span>
+          </div>
 
-      {/* UPI QR summary */}
-      <div className="flex items-center gap-2 rounded-lg bg-white border border-[#DDE3EC] px-2 py-1.5 mb-2.5">
-        <div className="h-10 w-10 shrink-0 flex items-center justify-center rounded bg-[#F3F5F8] text-[8px] font-medium text-[#4B5B70] text-center leading-tight">
-          UPI QR
-          <br />
-          (demo)
+          {/* UPI QR summary */}
+          <div className="flex items-center gap-2 rounded-lg bg-white border border-[#DDE3EC] px-2 py-1.5 mb-2.5">
+            <div className="h-10 w-10 shrink-0 flex items-center justify-center rounded bg-[#F3F5F8] text-[8px] font-medium text-[#4B5B70] text-center leading-tight">
+              UPI QR
+              <br />
+              (demo)
+            </div>
+            <div className="text-[10px] text-[#4B5B70] leading-tight">
+              <div className="font-semibold text-[#0E1A2B]">{DEMO_COMPANY.upiName}</div>
+              <div>{DEMO_COMPANY.upiVpa}</div>
+              <div className="text-[#8A4D00]">Payment not auto-confirmed in this MVP</div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="mb-2.5 rounded-lg bg-white border border-[#DDE3EC] px-2 py-1.5 text-[10px] font-medium text-[#4B5B70]">
+          {payload.paymentLabel}
         </div>
-        <div className="text-[10px] text-[#4B5B70] leading-tight">
-          <div className="font-semibold text-[#0E1A2B]">{DEMO_COMPANY.upiName}</div>
-          <div>{DEMO_COMPANY.upiVpa}</div>
-          <div className="text-[#8A4D00]">Payment not auto-confirmed in this MVP</div>
-        </div>
-      </div>
+      )}
 
       {accepted ? (
         <div className="flex items-center gap-1.5 rounded-lg bg-[#E8F7F0] px-3 py-1.5 text-xs font-semibold text-[#085A35]">
@@ -308,7 +316,7 @@ export default function SimulatedWhatsApp({
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendCustomer()}
               placeholder='Type "yes" or any reply…'
-              className="flex-1 rounded-lg border border-slate-200/90 bg-white/85 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+              className="neu-input flex-1 rounded-xl px-3 py-1.5 text-xs"
             />
             <button
               type="button"

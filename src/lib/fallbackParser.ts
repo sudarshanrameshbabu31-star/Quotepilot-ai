@@ -1,5 +1,5 @@
-import { CATALOG } from '@/data/catalog';
-import { SEED_CUSTOMERS } from '@/data/customers';
+import { ALL_CATALOG_ITEMS } from '@/data/catalog';
+import { ALL_CUSTOMERS } from '@/data/customers';
 import { ParsedCommand, ParsedSpeechResult } from './marginEngine';
 
 export interface AnalyzeContext {
@@ -97,6 +97,17 @@ const WORD_NUMS: Record<string, number> = {
   ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
   seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
   sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+  // Tanglish & Hinglish small numbers
+  oru: 1, onnu: 1, ek: 1,
+  rendu: 2, do: 2,
+  moonu: 3, teen: 3,
+  naalu: 4, nalu: 4, chaar: 4, char: 4,
+  anju: 5, ainthu: 5, paanch: 5, panch: 5,
+  aaru: 6, chhe: 6,
+  ezhu: 7, saat: 7,
+  ettu: 8, aath: 8,
+  ombathu: 9, nau: 9,
+  pathu: 10, das: 10,
 };
 
 function parseSimpleWordNum(phrase: string): number | null {
@@ -113,18 +124,18 @@ function parseSimpleWordNum(phrase: string): number | null {
 const WORD_ALT = Object.keys(WORD_NUMS).join('|');
 const ONE_OR_TWO_WORDS = `(?:${WORD_ALT})(?:[\\s-]+(?:${WORD_ALT}))?`;
 const COMPOUND_LAKH_RE = new RegExp(
-  `\\b(${ONE_OR_TWO_WORDS})\\s+lakhs?\\s+(${ONE_OR_TWO_WORDS})\\s+thousands?\\b`,
+  `\\b(${ONE_OR_TWO_WORDS})\\s+(?:lakhs?|lacs?)\\s+(${ONE_OR_TWO_WORDS})\\s+(?:thousands?|ayiram|aayiram)\\b`,
   'gi'
 );
 const WORD_UNIT_RE = new RegExp(
-  `\\b(${ONE_OR_TWO_WORDS})\\s+(lakhs?|lacs?|thousands?)\\b`,
+  `\\b(${ONE_OR_TWO_WORDS})\\s+(lakhs?|lacs?|thousands?|ayiram|aayiram|hundreds?)\\b`,
   'gi'
 );
 
 /**
  * Normalizes Indian number expressions ("2.6 lakh", "two lakh sixty thousand",
- * "2.6L", "30k", "50 thousand", Tamil "லட்சம்", Hindi "लाख"/"हज़ार") into plain integers.
- * Preserves "5kW" / "3kW" (does not expand k before W).
+ * "2.6L", "1.5k", "50 thousand", "5 ayiram", Tamil "ஆயிரம்"/"லட்சம்", Hindi "लाख"/"हज़ार")
+ * into plain integers. Preserves "5kW" / "3kW" (does not expand k before W).
  */
 export function normalizeIndianNumbers(text: string): string {
   let out = text;
@@ -141,9 +152,20 @@ export function normalizeIndianNumbers(text: string): string {
   out = out.replace(WORD_UNIT_RE, (full, wPart, unit) => {
     const val = parseSimpleWordNum(wPart);
     if (val === null) return full;
-    const mult = /^thousand/i.test(unit) ? 1000 : 100000;
+    const u = unit.toLowerCase();
+    const mult = u.startsWith('hundred')
+      ? 100
+      : u.startsWith('thousand') || u.includes('ayiram')
+      ? 1000
+      : 100000;
     return String(Math.round(val * mult));
   });
+
+  // Digit + Tamil ayiram / ஆயிரம் / हजार
+  out = out.replace(
+    /(\d+(?:\.\d+)?)\s*(?:ayiram|aayiram|ஆயிரம்)/gi,
+    (_, num) => String(Math.round(parseFloat(num) * 1000))
+  );
 
   out = out.replace(
     /(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?|லட்சம்|लाख|L(?![a-zA-Z0-9]))/gi,
@@ -165,14 +187,14 @@ function extractCustomerQuery(text: string): string | undefined {
   }
 
   const lower = text.toLowerCase();
-  for (const c of SEED_CUSTOMERS) {
+  for (const c of ALL_CUSTOMERS) {
     for (const alias of c.aliases ?? []) {
       if (lower.includes(alias.toLowerCase())) {
         return alias;
       }
     }
   }
-  for (const c of SEED_CUSTOMERS) {
+  for (const c of ALL_CUSTOMERS) {
     if (lower.includes(c.name.toLowerCase())) {
       return c.name;
     }
@@ -194,9 +216,15 @@ export function parseCommandsWithFallback(
 ): ParsedSpeechResult {
   const clean = normalizeIndianNumbers(transcript.trim());
   const detectedLanguage = detectSpokenLanguage(clean);
+  const detected_language =
+    detectedLanguage === 'ta'
+      ? 'ta-IN'
+      : detectedLanguage === 'hi'
+      ? 'hi-IN'
+      : 'en-IN';
 
   if (!clean) {
-    return { commands: [], detectedLanguage, confidence: 0.4 };
+    return { commands: [], detectedLanguage, detected_language, confidence: 0.4 };
   }
 
   const lower = clean.toLowerCase();
@@ -205,7 +233,78 @@ export function parseCommandsWithFallback(
   // 1. Undo
   if (/^\s*(?:undo|revert|cancel last)\s*$/i.test(clean) || /\bundo\b/i.test(lower)) {
     commands.push({ type: 'undo' });
-    return { commands, detectedLanguage, confidence: 0.95 };
+    return { commands, detectedLanguage, detected_language, confidence: 0.95 };
+  }
+
+  // 1b. Switch Quote Mode (B2C / B2B)
+  if (/\b(?:switch\s+to\s+b2b|b2b\s+mode|b2b\s+project|heavy\s+mode)\b/i.test(lower)) {
+    commands.push({ type: 'quote_mode', quoteMode: 'B2B_PROJECT' });
+    return { commands, detectedLanguage, detected_language, confidence: 0.94 };
+  }
+  if (/\b(?:switch\s+to\s+b2c|b2c\s+mode|retail\s+mode|fast\s+mode)\b/i.test(lower)) {
+    commands.push({ type: 'quote_mode', quoteMode: 'B2C_FAST' });
+    return { commands, detectedLanguage, detected_language, confidence: 0.94 };
+  }
+
+  // 1c. Deal lifecycle voice commands: accept, mark job, create invoice, record payment
+  if (/\b(?:accept\s+quote|customer\s+accepted|mark\s+accepted)\b/i.test(lower)) {
+    commands.push({ type: 'accept_quote' });
+    return { commands, detectedLanguage, detected_language, confidence: 0.92 };
+  }
+  if (/\b(?:mark\s+(?:as\s+)?job|move\s+to\s+job|start\s+job)\b/i.test(lower)) {
+    commands.push({ type: 'mark_job' });
+    return { commands, detectedLanguage, detected_language, confidence: 0.92 };
+  }
+  if (/\b(?:create|generate|make)\s+invoice\b/i.test(lower)) {
+    commands.push({ type: 'create_invoice' });
+    return { commands, detectedLanguage, detected_language, confidence: 0.94 };
+  }
+  const recPayMatch = clean.match(
+    /(?:record\s+payment|advance\s+received|payment\s+received|record|received|paid)\s+(?:rs\.?|₹)?\s*([0-9][0-9,]{1,9})(?:\s+(?:from|for)\s+([a-zA-Z\s]{2,30}))?/i
+  );
+  if (
+    recPayMatch &&
+    (/\brecord\b/i.test(lower) || /\badvance\b/i.test(lower) || /\bpayment\b/i.test(lower) || /\bpaid\b/i.test(lower)) &&
+    !/\bdiscount\b/i.test(lower)
+  ) {
+    const amt = parseNumber(recPayMatch[1]);
+    if (Number.isFinite(amt) && amt > 0) {
+      commands.push({
+        type: 'record_payment',
+        amount: amt,
+        customerQuery: recPayMatch[2]?.trim(),
+      });
+      return { commands, detectedLanguage, detected_language, confidence: 0.92 };
+    }
+  }
+
+  // 1d. Add customer voice command: "add customer Meena Avadi 9876543210"
+  const addCustMatch = clean.match(
+    /\b(?:add|new|create)\s+customer\s+(.+)/i
+  );
+  if (addCustMatch?.[1]) {
+    const rest = addCustMatch[1].trim();
+    const phoneMatch = rest.match(/\b(\d{10})\b/);
+    const gstinMatch = rest.match(/\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z])\b/i);
+    const cleanedWords = rest
+      .replace(phoneMatch?.[0] ?? '', '')
+      .replace(gstinMatch?.[0] ?? '', '')
+      .replace(/\bfrom\b/i, ' ')
+      .trim()
+      .split(/[\s,]+/)
+      .filter(Boolean);
+    const customerName = cleanedWords[0];
+    const customerArea = cleanedWords.slice(1).join(' ') || 'Chennai';
+    if (customerName) {
+      commands.push({
+        type: 'add_customer',
+        customerName,
+        customerArea,
+        customerPhone: phoneMatch?.[1],
+        customerGstin: gstinMatch?.[1]?.toUpperCase(),
+      });
+      return { commands, detectedLanguage, detected_language, confidence: 0.9 };
+    }
   }
 
   // 2. Who owes / Customer dues
@@ -215,7 +314,7 @@ export function parseCommandsWithFallback(
     )
   ) {
     commands.push({ type: 'who_owes' });
-    return { commands, detectedLanguage, confidence: 0.92 };
+    return { commands, detectedLanguage, detected_language, confidence: 0.92 };
   }
 
   // 3. Rate update
@@ -257,8 +356,26 @@ export function parseCommandsWithFallback(
     }
   }
 
-  // 4. Customer / create_quote (EN + Tamil கொட்டேஷன் + Hindi कोटेशन)
+  // 4. Clone quote vs Customer / create_quote (EN + Tamil கொட்டேஷன் + Hindi कोटेशन)
   const customerQuery = extractCustomerQuery(clean);
+  const isCloneQuote = /\bclone\b/i.test(lower);
+
+  if (isCloneQuote) {
+    commands.push({
+      type: 'clone_quote',
+      customerQuery: customerQuery ?? clean,
+    });
+    const cloneDiscPct = clean.match(/(\d+(?:\.\d+)?)\s*%\s*(?:discount|off)?/i);
+    if (cloneDiscPct) {
+      commands.push({
+        type: 'apply_discount',
+        requested_discount_pct: parseFloat(cloneDiscPct[1]),
+        what_if: true,
+      });
+    }
+    return { commands, detectedLanguage, confidence: 0.92 };
+  }
+
   const hasQuoteTrigger =
     /\bquote\s+(?:for|to)\b/i.test(lower) ||
     /\bnew\s+quote\b/i.test(lower) ||
@@ -297,9 +414,24 @@ export function parseCommandsWithFallback(
     });
   }
 
+  // 6b. Explicit extra wire: "20 metres extra wire" / "extra wire 15m" (never guess without explicit length)
+  const extraWireMatch =
+    clean.match(/(\d{1,4})\s*(?:m|mtrs?|meters?|metres?)\s+extra\s+wire\b/i) ??
+    clean.match(/\bextra\s+wire\s+(?:of\s+)?(\d{1,4})\s*(?:m|mtrs?|meters?|metres?)\b/i);
+  if (extraWireMatch) {
+    const qty = Math.max(1, parseInt(extraWireMatch[1], 10));
+    commands.push({
+      type: 'add_item',
+      sku: 'CAB-4SQ',
+      qty,
+      itemQuery: 'Additional Wire Charges (Modified Layout)',
+    });
+    return { commands, detectedLanguage, detected_language, confidence: 0.92 };
+  }
+
   // 7. Extract catalog items (longest alias first; supports ASCII & Tamil/Hindi)
   const aliasPairs: { alias: string; sku: string }[] = [];
-  for (const item of CATALOG) {
+  for (const item of ALL_CATALOG_ITEMS) {
     for (const alias of item.aliases) {
       aliasPairs.push({ alias: alias.toLowerCase(), sku: item.sku });
     }
@@ -381,6 +513,40 @@ export function parseCommandsWithFallback(
     });
   }
 
+  // 10b. Discount & What-if discount: "Give 5% discount", "Give Rs 2,000 discount", "What if I give 4%?"
+  const isWhatIf = /\bwhat\s+if\b/i.test(lower);
+  const discPctMatch =
+    clean.match(/(?:give|apply|offer|with)?\s*(\d+(?:\.\d+)?)\s*%(?:\s*(?:discount|off)\b)?/i) ??
+    clean.match(/\bdiscount\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*%/i);
+  const discAmtMatch =
+    clean.match(
+      /(?:give|apply|offer)?\s*(?:rs\.?|₹)\s*([0-9][0-9,]{1,8})\s*(?:discount|off)\b/i
+    ) ??
+    clean.match(
+      /\bdiscount\s+(?:of\s+)?(?:rs\.?|₹)?\s*([0-9][0-9,]{1,8})\b/i
+    );
+
+  if (
+    discAmtMatch &&
+    (/\bdiscount\b/i.test(lower) || isWhatIf || /\boff\b/i.test(lower))
+  ) {
+    commands.push({
+      type: 'apply_discount',
+      requested_discount_amount: parseNumber(discAmtMatch[1]),
+      ...(isWhatIf ? { what_if: true } : {}),
+    });
+  } else if (
+    discPctMatch &&
+    (/\bdiscount\b/i.test(lower) || isWhatIf || /\boff\b/i.test(lower)) &&
+    !/\b(?:margin|markup|profit)\b/i.test(lower)
+  ) {
+    commands.push({
+      type: 'apply_discount',
+      requested_discount_pct: parseFloat(discPctMatch[1]),
+      ...(isWhatIf ? { what_if: true } : {}),
+    });
+  }
+
   // 11. GST extra / GST included (EN + TA + HI)
   if (/\b(?:gst\s+extra|plus\s+gst|\+\s*gst|excluding\s+gst)\b/i.test(lower)) {
     commands.push({ type: 'gst_extra' });
@@ -420,6 +586,7 @@ export function parseCommandsWithFallback(
   return {
     commands,
     detectedLanguage,
+    detected_language,
     confidence: commands.length > 0 ? 0.88 : 0.45,
   };
 }

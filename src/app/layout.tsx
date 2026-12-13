@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import CursorAura from '@/components/ui/CursorAura';
 
 export const metadata: Metadata = {
   title: 'BolQuote AI — Speak the Quote',
@@ -26,7 +27,8 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen text-slate-900 antialiased selection:bg-blue-200/70 selection:text-slate-900"
       >
-        {children}
+        <CursorAura />
+        <div className="relative z-[1] min-h-screen">{children}</div>
       </body>
     </html>
   );

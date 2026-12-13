@@ -1,7 +1,16 @@
-import { CATALOG, CatalogItem, RateHistoryEntry } from '@/data/catalog';
-import { CustomerProfile, SEED_CUSTOMERS } from '@/data/customers';
-import { QuoteLineInput } from './marginEngine';
-import { Deal } from './deal';
+import {
+  ALL_CATALOG_ITEMS,
+  CatalogItem,
+  findCatalogItem,
+  RateHistoryEntry,
+} from '@/data/catalog';
+import {
+  ALL_CUSTOMERS,
+  CustomerProfile,
+  SEED_CUSTOMERS,
+} from '@/data/customers';
+import { QuoteLineInput, round2 } from './marginEngine';
+import { computeBalanceDue, Deal } from './deal';
 
 export interface RateOverride {
   sku: string;
@@ -48,15 +57,8 @@ const STORAGE_KEYS = {
 // ─── Ledger Entries ─────────────────────────────────────────────────────────
 
 export function getInitialLedgerEntries(): LedgerEntry[] {
-  return SEED_CUSTOMERS.filter((c) => c.udhaar > 0).map((c) => ({
-    id: `seed-${c.id}`,
-    customerId: c.id,
-    customerLabel: `${c.name} · ${c.area} · ${c.project}`,
-    type: 'debit' as const,
-    amount: c.udhaar,
-    note: 'Opening udhaar balance (demo seed)',
-    createdAt: '2026-11-20T10:00:00.000Z',
-  }));
+  // Every seeded customer starts at Rs 0 due; dues are derived from INVOICED deals.
+  return [];
 }
 
 export function loadLedgerEntries(): LedgerEntry[] {
@@ -173,7 +175,7 @@ export function getEffectiveCatalogItem(
   sku: string,
   overrides: Record<string, RateOverride>
 ): (CatalogItem & { rateHistory: RateHistoryEntry[] }) | undefined {
-  const base = CATALOG.find((c) => c.sku.toUpperCase() === sku.toUpperCase());
+  const base = findCatalogItem(sku) ?? ALL_CATALOG_ITEMS.find((c) => c.sku.toUpperCase() === sku.toUpperCase());
   if (!base) return undefined;
   const ov = overrides[base.sku];
   if (!ov) {
@@ -238,5 +240,26 @@ export function computeAllBalances(
   return SEED_CUSTOMERS.map((customer) => ({
     customer,
     balance: computeCustomerBalance(customer, entries),
+  }));
+}
+
+/**
+ * Derived customer dues: sum of balanceDue of that customer's deals in status INVOICED.
+ * Never typed manually; starts at Rs 0 until an invoice has an unpaid balance.
+ */
+export function computeDerivedCustomerDue(customerId: string, deals: Deal[]): number {
+  const sum = deals
+    .filter((d) => d.customer.id === customerId && d.status === 'INVOICED')
+    .reduce((acc, d) => acc + computeBalanceDue(d), 0);
+  return round2(Math.max(0, sum));
+}
+
+export function computeAllDerivedDues(
+  deals: Deal[],
+  customers: CustomerProfile[] = ALL_CUSTOMERS
+): { customer: CustomerProfile; balance: number }[] {
+  return customers.map((customer) => ({
+    customer,
+    balance: computeDerivedCustomerDue(customer.id, deals),
   }));
 }

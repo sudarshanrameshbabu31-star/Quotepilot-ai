@@ -24,17 +24,22 @@ import {
 } from 'lucide-react';
 import {
   Deal,
+  DealPaymentKind,
   DealStatus,
   DEAL_STATUS_COLOR,
   DEAL_STATUS_LABEL,
   DEAL_STATUS_ORDER,
   makeInvoiceNumber,
   computeBalanceDue,
+  getAmountPaid,
   InvoiceVariation,
 } from '@/lib/deal';
-import { formatINR, QuoteEvaluation } from '@/lib/marginEngine';
+import { formatINR, QuoteEvaluation, round2 } from '@/lib/marginEngine';
+import { getPaymentRequest } from '@/lib/paymentState';
 import { generateInvoicePdf } from '@/lib/pdfGenerator';
 import { CustomerProfile } from '@/data/customers';
+
+const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
 interface DealLifecyclePanelProps {
   deal: Deal | null;
@@ -44,7 +49,7 @@ interface DealLifecyclePanelProps {
   qrDataUrl: string;
   isPreview: boolean;
   onConfirmSend: () => Promise<void>;
-  onRecordAdvance: (amount: number) => void;
+  onRecordAdvance: (amount: number, kind?: DealPaymentKind) => string | null;
   onCreateInvoice: () => void;
   onAddVariation: (v: Omit<InvoiceVariation, 'id' | 'createdAt'>) => void;
   onDownloadPdf: () => void;
@@ -101,12 +106,16 @@ export default function DealLifecyclePanel({
   onOpenWhatsApp,
 }: DealLifecyclePanelProps) {
   const [paymentInput, setPaymentInput] = useState('');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
   const [varDesc, setVarDesc] = useState('');
   const [varAmount, setVarAmount] = useState('');
   const [isSending, setIsSending] = useState(false);
 
   const status: DealStatus = deal?.status ?? 'DRAFT';
   const balanceDue = deal ? computeBalanceDue(deal) : 0;
+  const amountPaid = deal ? getAmountPaid(deal) : 0;
+  const paymentReq = deal ? getPaymentRequest(deal) : null;
+  const isB2B = (deal?.quoteMode ?? evaluation.quoteMode) === 'B2B_PROJECT';
 
   const handleConfirm = async () => {
     setIsSending(true);
@@ -117,11 +126,18 @@ export default function DealLifecyclePanel({
     }
   };
 
-  const handleRecordPayment = () => {
-    const amt = parseFloat(paymentInput.replace(/,/g, ''));
-    if (!isNaN(amt) && amt > 0) {
-      onRecordAdvance(amt);
-      setPaymentInput('');
+  const handleRecordPayment = (overrideAmt?: number, kind?: DealPaymentKind) => {
+    const amt = overrideAmt ?? parseFloat(paymentInput.replace(/,/g, ''));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setPaymentError('Enter a valid positive amount.');
+      return;
+    }
+    const err = onRecordAdvance(amt, kind);
+    if (err) {
+      setPaymentError(err);
+    } else {
+      setPaymentError(null);
+      if (overrideAmt === undefined) setPaymentInput('');
     }
   };
 
@@ -137,16 +153,18 @@ export default function DealLifecyclePanel({
     if (!deal) return;
     generateInvoicePdf({
       invoiceNumber: deal.invoiceNumber ?? makeInvoiceNumber(quoteNumber),
+      status: deal.status,
       customer,
       evaluation,
-      advanceReceived: deal.advanceReceived,
+      advanceReceived: amountPaid,
       variationTotal: deal.variationTotal,
       balanceDue,
       variations: deal.variations.map((v) => ({
         description: v.description,
         amount: v.amount,
       })),
-      qrDataUrl,
+      qrDataUrl: paymentReq?.showQr ? qrDataUrl : undefined,
+      paymentRequest: paymentReq ?? undefined,
     });
   };
 
@@ -186,17 +204,21 @@ export default function DealLifecyclePanel({
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="glass-sub rounded-lg p-2.5">
-                <p className="text-slate-600">Grand Total (GST incl.)</p>
+                <p className="text-slate-600">
+                  {isB2B ? 'Estimated Total (GST incl.)' : 'Grand Total (GST incl.)'}
+                </p>
                 <p className="mt-0.5 text-lg font-extrabold text-slate-900 tabular-nums">
                   {formatINR(evaluation.grandTotal, 0)}
                 </p>
               </div>
-              <div className="glass-sub rounded-lg p-2.5">
-                <p className="text-slate-600">40% Advance</p>
-                <p className="mt-0.5 text-lg font-extrabold text-blue-700 tabular-nums">
-                  {formatINR(evaluation.advance40, 0)}
-                </p>
-              </div>
+              {!isB2B && (
+                <div className="glass-sub rounded-lg p-2.5">
+                  <p className="text-slate-600">40% Advance</p>
+                  <p className="mt-0.5 text-lg font-extrabold text-blue-700 tabular-nums">
+                    {formatINR(evaluation.advance40, 0)}
+                  </p>
+                </div>
+              )}
             </div>
             <div className="text-[11px] font-medium text-blue-800 tabular-nums">
               {evaluation.isIntraState
@@ -234,16 +256,23 @@ export default function DealLifecyclePanel({
           </div>
         )}
 
-        {(status === 'QUOTED' || status === 'ACCEPTED') && (
+        {(status === 'QUOTED' || status === 'ACCEPTED') && deal && (
           <div className="glass-sub rounded-xl px-4 py-3 space-y-2">
             <p className="text-xs font-bold text-slate-900">
-              Quote sent to {customer.name} · {customer.area}
+              {isB2B ? 'Estimate' : 'Quote'} sent to {customer.name} · {customer.area}
             </p>
             <p className="text-xs text-slate-600 tabular-nums">
-              Total: <strong className="text-slate-900">{formatINR(deal?.grandTotal ?? 0, 0)}</strong>
-              {' · '}
-              40% Advance:{' '}
-              <strong className="text-blue-700">{formatINR(deal?.advance40 ?? 0, 0)}</strong>
+              Total: <strong className="text-slate-900">{formatINR(deal.grandTotal, 0)}</strong>
+              {!isB2B && paymentReq && (
+                <>
+                  {' · '}
+                  <strong className="text-blue-700">
+                    {paymentReq.showQr
+                      ? `${paymentReq.label}: ${formatINR(paymentReq.qrAmount, 0)}`
+                      : paymentReq.label}
+                  </strong>
+                </>
+              )}
             </p>
             <button
               type="button"
@@ -300,14 +329,14 @@ export default function DealLifecyclePanel({
                     value={varDesc}
                     onChange={(e) => setVarDesc(e.target.value)}
                     placeholder="Description…"
-                    className="flex-1 min-w-[140px] rounded-lg border border-slate-200/90 bg-white/85 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                    className="neu-input flex-1 min-w-[140px] rounded-xl px-2.5 py-1.5 text-xs"
                   />
                   <input
                     type="text"
                     value={varAmount}
                     onChange={(e) => setVarAmount(e.target.value)}
                     placeholder="₹ amt (neg to remove)"
-                    className="w-32 rounded-lg border border-slate-200/90 bg-white/85 px-2.5 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                    className="neu-input w-32 rounded-xl px-2.5 py-1.5 text-xs tabular-nums"
                   />
                   <button
                     type="button"
@@ -362,9 +391,9 @@ export default function DealLifecyclePanel({
                 </div>
               )}
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-600">Advance Received</span>
+                <span className="text-slate-600">Amount Paid</span>
                 <span className="font-semibold text-emerald-700">
-                  - {formatINR(deal.advanceReceived, 0)}
+                  - {formatINR(amountPaid, 0)}
                 </span>
               </div>
               <div className="flex items-center justify-between border-t border-amber-200 pt-2 mt-1 text-sm font-bold">
@@ -375,56 +404,11 @@ export default function DealLifecyclePanel({
               </div>
             </div>
 
-            {status === 'INVOICED' && (
-              <div className="glass-sub rounded-xl px-3.5 py-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <p className="text-xs font-semibold text-slate-900">Record Payment</p>
-                  <p className="text-[11px] font-medium text-amber-800">
-                    Payment is not auto-confirmed in this MVP.
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <IndianRupee className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                    <input
-                      type="text"
-                      value={paymentInput}
-                      onChange={(e) => setPaymentInput(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleRecordPayment()}
-                      placeholder="Amount received…"
-                      className="w-full rounded-lg border border-slate-200/90 bg-white/85 pl-7 pr-3 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleRecordPayment}
-                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
-                  >
-                    <Minus className="h-3 w-3" /> Record
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[deal.advance40, Math.round(balanceDue / 2), balanceDue]
-                    .filter((a) => a > 0)
-                    .map((amt, idx) => (
-                      <button
-                        key={`${amt}-${idx}`}
-                        type="button"
-                        onClick={() => setPaymentInput(String(amt))}
-                        className="rounded-full border border-white/90 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-800 tabular-nums hover:bg-white"
-                      >
-                        {formatINR(amt, 0)}
-                      </button>
-                    ))}
-                </div>
-              </div>
-            )}
-
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={handleInvoiceDownload}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/90 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white"
+                className="neu-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-slate-800"
               >
                 <FileDown className="h-3.5 w-3.5 text-blue-600" />
                 Download Invoice PDF
@@ -433,9 +417,84 @@ export default function DealLifecyclePanel({
           </div>
         )}
 
+        {deal &&
+          status !== 'DRAFT' &&
+          status !== 'PAID' &&
+          balanceDue > 0.005 && (
+            <div className="glass-sub rounded-xl px-3.5 py-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <p className="text-xs font-semibold text-slate-900">Record payment</p>
+                {paymentReq && (
+                  <p className="text-[11px] font-medium text-blue-800">
+                    {paymentReq.label}
+                    {paymentReq.showQr ? ` (${formatINR(paymentReq.qrAmount, 0)})` : ''}
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <IndianRupee className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={paymentInput}
+                    onChange={(e) => {
+                      setPaymentInput(e.target.value);
+                      if (paymentError) setPaymentError(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && handleRecordPayment()}
+                    placeholder="Amount received (partial ok)…"
+                    className="neu-input w-full rounded-xl pl-7 pr-3 py-1.5 text-xs tabular-nums"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRecordPayment(
+                      undefined,
+                      status === 'INVOICED' ? 'balance' : 'advance'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  <Minus className="h-3 w-3" /> Record
+                </button>
+              </div>
+              {paymentError && (
+                <p className="text-[11px] font-semibold text-rose-700">{paymentError}</p>
+              )}
+              {IS_DEMO_MODE && !isB2B && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {amountPaid < deal.advance40 - 0.005 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleRecordPayment(
+                          round2(deal.advance40 - amountPaid),
+                          'advance'
+                        )
+                      }
+                      className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
+                    >
+                      Simulate advance paid (DEMO)
+                    </button>
+                  )}
+                  {status === 'INVOICED' && balanceDue > 0.005 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRecordPayment(balanceDue, 'balance')}
+                      className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      Simulate balance paid (DEMO)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
         {status === 'PAID' && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-xs font-bold text-emerald-800 tabular-nums">
-            ✓ Fully paid. Balance due: {formatINR(0, 0)}
+            ✓ {paymentReq?.receiptSummary ?? 'Paid in full'}. Balance due: {formatINR(0, 0)}
           </div>
         )}
       </div>

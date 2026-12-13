@@ -10,7 +10,8 @@
 
 import { Deal } from './deal';
 import { formatINR } from './marginEngine';
-import { DEMO_COMPANY } from '@/data/catalog';
+import { getSellerForMode } from '@/data/catalog';
+import { getPaymentRequest } from './paymentState';
 
 /** What the owner sends to the customer */
 export interface OutboundQuotePayload {
@@ -21,6 +22,9 @@ export interface OutboundQuotePayload {
   advance40: number;
   pdfDataUrl?: string;    // base64 PDF for display
   upiUri: string;
+  showQr: boolean;
+  qrAmount: number;
+  paymentLabel: string;
   waLink: string;         // wa.me deep-link with pre-filled text
   summaryText: string;    // pre-filled WhatsApp message text
 }
@@ -66,25 +70,53 @@ export function buildWaLink(phone: string | undefined, summaryText: string): str
 
 /** Build the standard pre-filled WhatsApp message text for a deal */
 export function buildQuoteSummaryText(deal: Deal): string {
+  const seller = getSellerForMode(deal.quoteMode);
+  const payment = getPaymentRequest(deal);
   const lines = deal.evaluatedLines
     .slice(0, 4)
     .map((l) => `• ${l.name} ×${l.qty} — ${formatINR(l.lineTotal, 0)}`)
     .join('\n');
   const more = deal.evaluatedLines.length > 4 ? `\n• + ${deal.evaluatedLines.length - 4} more items` : '';
+
+  if (deal.quoteMode === 'B2B_PROJECT') {
+    return [
+      `*${seller.name}*`,
+      `Commercial Estimate ${deal.quoteNumber} (ESTIMATE - NOT A TAX INVOICE)`,
+      `Customer: ${deal.customer.name} · ${deal.customer.area}`,
+      ``,
+      lines + more,
+      ``,
+      `Estimated Total (incl. GST): *${formatINR(deal.grandTotal, 0)}*`,
+      `Schedule: ${seller.workSchedule}`,
+      `Terms: ${seller.paymentTerms}`,
+      ``,
+      `_Commercial BOQ estimate only — not a tax invoice. Verify HSN/GST with your CA._`,
+    ].join('\n');
+  }
+
+  const paymentLines: string[] = [];
+  if (payment.showQr) {
+    paymentLines.push(`${payment.label}: ${formatINR(payment.qrAmount, 0)}`);
+    paymentLines.push(`Demo UPI: ${seller.upiVpa}`);
+  } else if (payment.receiptSummary) {
+    paymentLines.push(payment.receiptSummary);
+  } else {
+    paymentLines.push(payment.label);
+  }
+
   return [
-    `*${DEMO_COMPANY.name}* (Prop: ${DEMO_COMPANY.proprietor})`,
+    `*${seller.name}* (Prop: ${seller.proprietor})`,
     `Quotation ${deal.quoteNumber}`,
     `Customer: ${deal.customer.name} · ${deal.customer.area}`,
     ``,
     lines + more,
     ``,
     `Total (incl. GST): *${formatINR(deal.grandTotal, 0)}*`,
-    `40% Advance: ${formatINR(deal.advance40, 0)}`,
-    `Demo UPI: ${DEMO_COMPANY.upiVpa}`,
-    `Work Schedule: ${DEMO_COMPANY.workSchedule}`,
-    `Payment Terms: ${DEMO_COMPANY.paymentTerms}`,
+    ...paymentLines,
+    `Work Schedule: ${seller.workSchedule}`,
+    `Payment Terms: ${seller.paymentTerms}`,
     ``,
-    `_Demo data — not a tax invoice. Verify with your CA._`,
+    `_Demo data — not a tax invoice. Verify HSN/GST with your CA._`,
     `_Please reply YES to accept or ask any questions._`,
   ].join('\n');
 }
@@ -93,6 +125,7 @@ export function buildQuoteSummaryText(deal: Deal): string {
 export function buildOutboundPayload(deal: Deal): OutboundQuotePayload {
   const summaryText = buildQuoteSummaryText(deal);
   const waLink = buildWaLink(deal.customer.phone, summaryText);
+  const payment = getPaymentRequest(deal);
 
   const scopeItems = deal.evaluatedLines.map(
     (l) => `${l.name}${l.displayDashQty ? '' : ` ×${l.qty}`}`
@@ -107,7 +140,10 @@ export function buildOutboundPayload(deal: Deal): OutboundQuotePayload {
     grandTotal: deal.grandTotal,
     advance40: deal.advance40,
     pdfDataUrl: deal.pdfDataUrl,
-    upiUri: deal.upiUri,
+    upiUri: payment.showQr ? payment.upiUri : '',
+    showQr: payment.showQr,
+    qrAmount: payment.qrAmount,
+    paymentLabel: payment.label,
     waLink,
     summaryText,
   };

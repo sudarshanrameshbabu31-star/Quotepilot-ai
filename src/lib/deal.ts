@@ -3,8 +3,9 @@
  * Single active deal thread per session; status flows DRAFT → QUOTED → ACCEPTED → JOB → INVOICED → PAID.
  */
 
+import { QuoteMode } from '@/data/catalog';
 import { CustomerProfile } from '@/data/customers';
-import { EvaluatedLine, QuoteLineInput } from './marginEngine';
+import { EvaluatedLine, QuoteLineInput, round2 } from './marginEngine';
 
 export type DealStatus =
   | 'DRAFT'
@@ -41,6 +42,15 @@ export const DEAL_STATUS_COLOR: Record<DealStatus, string> = {
   PAID: 'bg-emerald-100/90 text-emerald-900 border-emerald-400/80',
 };
 
+export type DealPaymentKind = 'advance' | 'balance' | 'other';
+
+export interface DealPayment {
+  id: string;
+  amount: number;
+  kind: DealPaymentKind;
+  at: string;
+}
+
 export interface InvoiceVariation {
   id: string;
   description: string;
@@ -51,10 +61,15 @@ export interface InvoiceVariation {
 export interface Deal {
   id: string;
   status: DealStatus;
+  quoteMode: QuoteMode;
+  b2bMarginOverride20?: boolean;
   customer: CustomerProfile;
 
   // Quote phase
   quoteNumber: string;
+  taxInclusive: boolean;
+  discountPct?: number | null;
+  discountAmount?: number | null;
   lines: QuoteLineInput[];
   evaluatedLines: EvaluatedLine[];
   extraExpenses: number;
@@ -79,8 +94,10 @@ export interface Deal {
   invoicedAt?: string;
 
   // Payment tracking
-  advanceReceived: number;    // recorded advance payments
-  balanceDue: number;         // grandTotal + variationTotal - advanceReceived
+  payments: DealPayment[];
+  amountPaid: number;
+  advanceReceived: number;    // kept in sync with amountPaid
+  balanceDue: number;         // round2(grandTotal + variationTotal - amountPaid)
   paidAt?: string;
 }
 
@@ -88,6 +105,8 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
   return {
     id: `deal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     status: 'DRAFT',
+    quoteMode: 'B2C_FAST',
+    taxInclusive: true,
     lines: [],
     evaluatedLines: [],
     extraExpenses: 0,
@@ -103,15 +122,84 @@ export function makeDeal(partial: Partial<Deal> & Pick<Deal, 'customer' | 'quote
     upiUri: '',
     variations: [],
     variationTotal: 0,
+    payments: [],
+    amountPaid: 0,
     advanceReceived: 0,
     balanceDue: 0,
     ...partial,
   };
 }
 
+export function toPaise(rupees: number): number {
+  return Math.round((Number.isFinite(rupees) ? rupees : 0) * 100);
+}
+
+export function fromPaise(paise: number): number {
+  return Math.round(paise) / 100;
+}
+
+export function getAmountPaid(deal: Deal): number {
+  if (deal.payments && deal.payments.length > 0) {
+    const totalPaise = deal.payments.reduce((s, p) => s + toPaise(p.amount), 0);
+    return fromPaise(totalPaise);
+  }
+  return fromPaise(Math.max(toPaise(deal.amountPaid ?? 0), toPaise(deal.advanceReceived ?? 0)));
+}
+
 export function computeBalanceDue(deal: Deal): number {
-  const base = deal.grandTotal + deal.variationTotal;
-  return Math.max(0, base - deal.advanceReceived);
+  const basePaise = toPaise(deal.grandTotal) + toPaise(deal.variationTotal ?? 0);
+  const paidPaise = toPaise(getAmountPaid(deal));
+  return fromPaise(Math.max(0, basePaise - paidPaise));
+}
+
+export type RecordPaymentResult =
+  | { ok: true; deal: Deal; payment: DealPayment }
+  | { ok: false; error: string };
+
+export function recordDealPayment(
+  deal: Deal,
+  rawAmount: number,
+  kind: DealPaymentKind = 'other'
+): RecordPaymentResult {
+  const amountPaise = toPaise(rawAmount);
+  if (!Number.isFinite(rawAmount) || amountPaise <= 0) {
+    return { ok: false, error: 'Payment amount must be greater than zero.' };
+  }
+  const amount = fromPaise(amountPaise);
+  const currentDuePaise = toPaise(computeBalanceDue(deal));
+  if (amountPaise > currentDuePaise) {
+    return {
+      ok: false,
+      error: `Payment of Rs ${amount.toFixed(2)} exceeds balance due of Rs ${fromPaise(currentDuePaise).toFixed(2)}.`,
+    };
+  }
+
+  const payment: DealPayment = {
+    id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    amount,
+    kind,
+    at: new Date().toISOString(),
+  };
+
+  const payments = [...(deal.payments ?? []), payment];
+  const paidPaise = payments.reduce((s, p) => s + toPaise(p.amount), 0);
+  const basePaise = toPaise(deal.grandTotal) + toPaise(deal.variationTotal ?? 0);
+  const balanceDuePaise = Math.max(0, basePaise - paidPaise);
+  const amountPaid = fromPaise(paidPaise);
+  const balanceDue = fromPaise(balanceDuePaise);
+  const autoPaid = deal.status === 'INVOICED' && balanceDuePaise === 0;
+
+  const updated: Deal = {
+    ...deal,
+    payments,
+    amountPaid,
+    advanceReceived: amountPaid,
+    balanceDue: autoPaid ? 0 : balanceDue,
+    status: autoPaid ? 'PAID' : deal.status,
+    paidAt: autoPaid ? new Date().toISOString() : deal.paidAt,
+  };
+
+  return { ok: true, deal: updated, payment };
 }
 
 export function nextStatus(current: DealStatus): DealStatus | null {

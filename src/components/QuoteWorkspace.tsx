@@ -14,28 +14,68 @@ import {
   Mic,
   Calculator,
   Send,
+  UserPlus,
 } from 'lucide-react';
-import { CATALOG, CATALOG_NOTICE, DEMO_COMPANY, TRADE_LABELS } from '@/data/catalog';
+import {
+  CATALOG_NOTICE,
+  findCatalogItem,
+  getDropdownCatalogForMode,
+  getSellerForMode,
+  QuoteMode,
+  TRADE_LABELS,
+} from '@/data/catalog';
 import {
   CustomerProfile,
   formatCustomerLabel,
-  SEED_CUSTOMERS,
+  getCustomersForMode,
 } from '@/data/customers';
 import {
   formatINR,
   QuoteEvaluation,
   QuoteLineInput,
 } from '@/lib/marginEngine';
+import { PaymentRequestState } from '@/lib/paymentState';
+import { getUpsellSuggestions } from '@/lib/upsell';
 import { generateQuotationPdf } from '@/lib/pdfGenerator';
 
+export interface ClonedPriceDiff {
+  sku: string;
+  name: string;
+  oldPrice: number;
+  currentPrice: number;
+  pctDiff: number;
+}
+
+export interface ClonedPriceCheck {
+  quoteId: string;
+  quotedAt: string;
+  diffs: ClonedPriceDiff[];
+}
+
 interface QuoteWorkspaceProps {
+  quoteMode: QuoteMode;
+  b2bFloorPct: 15 | 20 | 25;
+  onChangeB2bFloorPct: (floor: 15 | 20 | 25) => void;
+  b2bMarginOverride20: boolean;
+  onToggleB2bMarginOverride20: (val: boolean) => void;
+  clonedPriceCheck?: ClonedPriceCheck | null;
+  onKeepOldClonedPrices?: () => void;
+  onUseCurrentClonedPrices?: () => void;
+  paymentRequest?: PaymentRequestState;
   customer: CustomerProfile;
+  customers?: CustomerProfile[];
   onSelectCustomer: (customerId: string) => void;
+  onOpenNewCustomer?: () => void;
   pendingUdhaar: number;
   lines: QuoteLineInput[];
   onUpdateLines: (lines: QuoteLineInput[]) => void;
   extraExpenses: number;
   onUpdateExtraExpenses: (amount: number) => void;
+  taxInclusive: boolean;
+  onToggleTaxInclusive: (inclusive: boolean) => void;
+  discountPct: number | null;
+  discountAmount: number | null;
+  onUpdateDiscount: (opts: { pct: number | null; amount: number | null }) => void;
   finalTotal: number | null;
   onClearFinalTotal: () => void;
   onSetFinalTotal: (amount: number) => void;
@@ -49,13 +89,29 @@ interface QuoteWorkspaceProps {
 }
 
 export default function QuoteWorkspace({
+  quoteMode,
+  b2bFloorPct,
+  onChangeB2bFloorPct,
+  b2bMarginOverride20,
+  onToggleB2bMarginOverride20,
+  clonedPriceCheck,
+  onKeepOldClonedPrices,
+  onUseCurrentClonedPrices,
+  paymentRequest,
   customer,
+  customers,
   onSelectCustomer,
+  onOpenNewCustomer,
   pendingUdhaar,
   lines,
   onUpdateLines,
   extraExpenses,
   onUpdateExtraExpenses,
+  taxInclusive,
+  onToggleTaxInclusive,
+  discountPct,
+  discountAmount,
+  onUpdateDiscount,
   finalTotal,
   onClearFinalTotal,
   onSetFinalTotal,
@@ -67,18 +123,32 @@ export default function QuoteWorkspace({
   onQuoteSaved,
   onLoadQuickDemo,
 }: QuoteWorkspaceProps) {
-  const [selectedSku, setSelectedSku] = useState(CATALOG[0].sku);
+  const modeCatalog = getDropdownCatalogForMode(quoteMode);
+  const modeCustomers = customers && customers.length > 0 ? customers : getCustomersForMode(quoteMode);
+  const seller = getSellerForMode(quoteMode);
+  const isB2B = quoteMode === 'B2B_PROJECT';
+  const upsells = getUpsellSuggestions(lines);
+
+  const [selectedSku, setSelectedSku] = useState(modeCatalog[0].sku);
   const [finalPriceDraft, setFinalPriceDraft] = useState('');
+  const [discountDraft, setDiscountDraft] = useState('');
+  const [discountMode, setDiscountMode] = useState<'pct' | 'amt'>('pct');
   const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
+    setSelectedSku(getDropdownCatalogForMode(quoteMode)[0].sku);
+  }, [quoteMode]);
+
+  const showQr = Boolean(paymentRequest?.showQr);
+
+  useEffect(() => {
     let active = true;
-    if (evaluation.lines.length === 0 || evaluation.advance40 <= 0) {
+    if (!showQr || !paymentRequest?.upiUri) {
       setQrDataUrl('');
       onQrDataUrl?.('');
       return;
     }
-    QRCode.toDataURL(evaluation.upiUri, { width: 140, margin: 1 })
+    QRCode.toDataURL(paymentRequest.upiUri, { width: 140, margin: 1 })
       .then((url) => {
         if (active) {
           setQrDataUrl(url);
@@ -94,10 +164,10 @@ export default function QuoteWorkspace({
     return () => {
       active = false;
     };
-  }, [evaluation.upiUri, evaluation.lines.length, evaluation.advance40, onQrDataUrl]);
+  }, [showQr, paymentRequest?.upiUri, onQrDataUrl]);
 
-  const handleAddCatalogItem = () => {
-    const item = CATALOG.find((c) => c.sku === selectedSku);
+  const handleAddSku = (skuToAdd: string, defaultQty = 1) => {
+    const item = findCatalogItem(skuToAdd);
     if (!item) return;
     onUpdateLines([
       ...lines,
@@ -105,14 +175,52 @@ export default function QuoteWorkspace({
         id: `ln-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         sku: item.sku,
         name: item.name,
-        qty: 1,
+        qty: item.displayDashQty ? 1 : defaultQty,
         unit: item.unit,
         materialCost: item.materialCost,
         labourCost: item.labourCost,
         otherCost: 0,
         sellPrice: item.sellPrice,
+        includedItemsText: item.includedItemsText,
+        extraChargesNote: item.extraChargesNote,
       },
     ]);
+  };
+
+  const extraWireLine = lines.find(
+    (l) => l.sku === 'CAB-4SQ' && l.name === 'Additional Wire Charges (Modified Layout)'
+  );
+  const extraWireMetres = extraWireLine ? extraWireLine.qty : 0;
+
+  const handleExtraWireChange = (nextMetres: number) => {
+    const cleanM = Math.max(0, Math.round(nextMetres));
+    const cable = findCatalogItem('CAB-4SQ');
+    if (!cable) return;
+    const without = lines.filter(
+      (l) => !(l.sku === 'CAB-4SQ' && l.name === 'Additional Wire Charges (Modified Layout)')
+    );
+    if (cleanM === 0) {
+      onUpdateLines(without);
+      return;
+    }
+    onUpdateLines([
+      ...without,
+      {
+        id: extraWireLine?.id ?? `ln-wire-${Date.now()}`,
+        sku: cable.sku,
+        name: 'Additional Wire Charges (Modified Layout)',
+        qty: cleanM,
+        unit: cable.unit,
+        materialCost: cable.materialCost,
+        labourCost: cable.labourCost,
+        otherCost: 0,
+        sellPrice: cable.sellPrice,
+      },
+    ]);
+  };
+
+  const handleAddCatalogItem = () => {
+    handleAddSku(selectedSku, 1);
   };
 
   const updateLineField = (
@@ -149,9 +257,20 @@ export default function QuoteWorkspace({
       ? `CGST: Rs.${evaluation.cgst.toFixed(2)} | SGST: Rs.${evaluation.sgst.toFixed(2)}`
       : `IGST: Rs.${evaluation.igst.toFixed(2)}`;
 
+    const paymentRows: string[] = [];
+    if (!isB2B && paymentRequest) {
+      if (paymentRequest.showQr) {
+        paymentRows.push(`${paymentRequest.label} (UPI ${seller.upiVpa}): Rs.${paymentRequest.qrAmount.toFixed(2)}`);
+      } else if (paymentRequest.receiptSummary) {
+        paymentRows.push(paymentRequest.receiptSummary);
+      } else {
+        paymentRows.push(paymentRequest.label);
+      }
+    }
+
     const msg = [
       `Namaste ${customer.name},`,
-      `Quotation ${quoteNumber} from ${DEMO_COMPANY.name} (Prop: ${DEMO_COMPANY.proprietor}) [Demo]:`,
+      `${isB2B ? 'Commercial BOQ Estimate' : 'Quotation'} ${quoteNumber} from ${seller.name} (Prop: ${seller.proprietor}) [Demo]:`,
       ...summaryLines,
       `Taxable: Rs.${evaluation.taxableTotal.toFixed(2)}`,
       taxText,
@@ -159,10 +278,10 @@ export default function QuoteWorkspace({
         ? [`Round-off: Rs.${evaluation.roundOff.toFixed(2)}`]
         : []),
       `Grand Total: Rs.${evaluation.grandTotal.toFixed(2)}`,
-      `40% Advance (UPI ${DEMO_COMPANY.upiVpa}): Rs.${evaluation.advance40}`,
-      `Work Schedule: ${DEMO_COMPANY.workSchedule}`,
-      `Payment Terms: ${DEMO_COMPANY.paymentTerms}`,
-      `Note: Commercial quote only, not a tax invoice.`,
+      ...paymentRows,
+      `Work Schedule: ${seller.workSchedule}`,
+      `Payment Terms: ${seller.paymentTerms}`,
+      `Note: ${isB2B ? 'ESTIMATE - NOT A TAX INVOICE.' : 'Commercial quote only, not a tax invoice.'} Verify HSN/GST with your CA.`,
     ].join('\n');
 
     const phone = (customer.phone ?? '').replace(/\D/g, '');
@@ -171,33 +290,111 @@ export default function QuoteWorkspace({
   };
 
   const numericCellInputClass =
-    'rounded-md border border-slate-200/90 bg-white/80 px-2 py-1 text-right text-xs tabular-nums text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none';
+    'neu-input rounded-lg px-2 py-1 text-right text-xs tabular-nums text-slate-900';
 
   return (
     <div className="space-y-4">
-      {/* Customer & Smart GST Profile Strip */}
+      {/* Seller, Margin Floor & Customer Strip */}
       <section className="glass-panel rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/70">
-          <div>
-            <h3 className="text-[14px] font-bold text-slate-900">
-              Customer &amp; Smart GST
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              Demo rules. Real place-of-supply rules vary.
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-slate-900">
+              {seller.name}
+            </span>
+            <span className="text-[11px] font-medium text-slate-600">
+              GSTIN {seller.gstin}
+            </span>
           </div>
-          <select
-            aria-label="Select customer"
-            value={customer.id}
-            onChange={(e) => onSelectCustomer(e.target.value)}
-            className="rounded-lg border border-white/90 bg-white/75 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
-          >
-            {SEED_CUSTOMERS.map((c) => (
-              <option key={c.id} value={c.id}>
-                {formatCustomerLabel(c)}
-              </option>
-            ))}
-          </select>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isB2B && (
+              <>
+                <div
+                  role="group"
+                  aria-label="B2B margin floor"
+                  className="neu-track inline-flex items-center rounded-xl p-0.5 text-[11px] font-bold"
+                >
+                  <span className="px-2 text-slate-600">Floor:</span>
+                  {([15, 20, 25] as const).map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => onChangeB2bFloorPct(pct)}
+                      className={`min-h-[36px] rounded-[10px] px-2.5 py-1 transition-all duration-200 ${
+                        b2bFloorPct === pct
+                          ? 'bg-gradient-to-b from-slate-800 to-slate-900 text-white shadow-[0_3px_10px_rgba(15,23,42,0.24)]'
+                          : 'text-slate-700 hover:text-slate-900'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleB2bMarginOverride20(!b2bMarginOverride20)}
+                  className={`min-h-[36px] rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    b2bMarginOverride20
+                      ? 'border border-blue-500/40 bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
+                      : 'neu-btn text-slate-700'
+                  }`}
+                >
+                  {b2bMarginOverride20 ? '20% Margin Override: ON' : 'Flat 20% Margin Override'}
+                </button>
+              </>
+            )}
+            {/* Compact GST Included / Excluded toggle */}
+            <div
+              role="group"
+              aria-label="GST pricing mode"
+              className="neu-track inline-flex rounded-xl p-0.5 text-[11px] font-semibold"
+            >
+              <button
+                type="button"
+                onClick={() => onToggleTaxInclusive(true)}
+                className={`rounded-[10px] px-2.5 py-1 transition-all duration-200 ${
+                  taxInclusive
+                    ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-[0_3px_10px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.35)]'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                GST Included
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleTaxInclusive(false)}
+                className={`rounded-[10px] px-2.5 py-1 transition-all duration-200 ${
+                  !taxInclusive
+                    ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-[0_3px_10px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.35)]'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                GST Excluded
+              </button>
+            </div>
+            <select
+              aria-label="Select customer"
+              value={customer.id}
+              onChange={(e) => onSelectCustomer(e.target.value)}
+              className="neu-input rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900"
+            >
+              {modeCustomers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {formatCustomerLabel(c)}
+                </option>
+              ))}
+            </select>
+            {onOpenNewCustomer && (
+              <button
+                type="button"
+                onClick={onOpenNewCustomer}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2.5 py-1.5 text-[11px] font-bold text-blue-800 transition hover:bg-blue-100"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                + New Customer
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
@@ -256,18 +453,18 @@ export default function QuoteWorkspace({
               aria-label="Add item from catalog"
               value={selectedSku}
               onChange={(e) => setSelectedSku(e.target.value)}
-              className="max-w-[230px] rounded-lg border border-white/90 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+              className="neu-input max-w-[230px] rounded-xl px-2.5 py-1.5 text-xs text-slate-900"
             >
-              {CATALOG.map((item) => (
+              {modeCatalog.map((item) => (
                 <option key={item.sku} value={item.sku}>
-                  [{TRADE_LABELS[item.trade]}] {item.name} (₹{item.sellPrice})
+                  [{TRADE_LABELS[item.trade]}] {item.name} (₹{item.sellPrice.toLocaleString('en-IN')})
                 </option>
               ))}
             </select>
             <button
               type="button"
               onClick={handleAddCatalogItem}
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+              className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:from-blue-500 hover:to-blue-700 active:scale-[0.98]"
             >
               <Plus className="h-3.5 w-3.5" />
               Add
@@ -276,6 +473,67 @@ export default function QuoteWorkspace({
         </div>
 
         <div className="p-4">
+          {clonedPriceCheck && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950">
+              {clonedPriceCheck.diffs.length === 0 ? (
+                <span className="font-semibold">
+                  Prices unchanged since {clonedPriceCheck.quotedAt}
+                </span>
+              ) : (
+                <>
+                  <div className="space-y-0.5">
+                    <div className="font-bold">
+                      Rate check for {clonedPriceCheck.quoteId} ({clonedPriceCheck.quotedAt}):
+                    </div>
+                    <div className="text-[11px]">
+                      {clonedPriceCheck.diffs
+                        .map(
+                          (d) =>
+                            `${d.sku}: ${formatINR(d.oldPrice, 0)} → ${formatINR(d.currentPrice, 0)} (${d.pctDiff >= 0 ? '+' : ''}${d.pctDiff.toFixed(1)}%)`
+                        )
+                        .join(' · ')}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onKeepOldClonedPrices && (
+                      <button
+                        type="button"
+                        onClick={onKeepOldClonedPrices}
+                        className="min-h-[36px] rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50"
+                      >
+                        Keep old prices
+                      </button>
+                    )}
+                    {onUseCurrentClonedPrices && (
+                      <button
+                        type="button"
+                        onClick={onUseCurrentClonedPrices}
+                        className="min-h-[36px] rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                      >
+                        Use current prices
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {upsells.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              {upsells.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => handleAddSku(u.missingSku, u.defaultQty)}
+                  className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50/90 px-3 py-1 text-[11px] font-bold text-blue-800 transition hover:bg-blue-100"
+                >
+                  {u.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {finalTotal !== null && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/75 px-3.5 py-2 text-xs text-blue-950">
               <span className="inline-flex items-center gap-1.5">
@@ -352,7 +610,7 @@ export default function QuoteWorkspace({
                             </div>
                           </div>
                         </div>
-                        {onLoadQuickDemo && (
+                        {onLoadQuickDemo && !isB2B && (
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3">
                             <span className="text-[11px] text-slate-600">
                               Or tap &ldquo;Add&rdquo; above to build line-by-line manually.
@@ -385,6 +643,40 @@ export default function QuoteWorkspace({
                             </span>
                           )}
                         </div>
+                        {line.includedItemsText && (
+                          <div className="mt-1 text-[11px] text-slate-700">
+                            <span className="font-semibold">Includes:</span> {line.includedItemsText}
+                          </div>
+                        )}
+                        {line.extraChargesNote && (
+                          <div className="mt-0.5 text-[10px] font-medium text-amber-800">
+                            Note: {line.extraChargesNote}
+                          </div>
+                        )}
+                        {(line.sku === 'SOL-5KW-KIT' || line.sku === 'SOL-3KW-TK') && (
+                          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-700">
+                            <span className="font-medium">Extra wire (m):</span>
+                            <button
+                              type="button"
+                              aria-label="Decrease extra wire metres"
+                              onClick={() => handleExtraWireChange(extraWireMetres - 5)}
+                              className="h-6 w-6 rounded border border-slate-300 bg-white font-bold hover:bg-slate-50"
+                            >
+                              -
+                            </button>
+                            <span className="w-8 text-center font-semibold tabular-nums">
+                              {extraWireMetres}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Increase extra wire metres"
+                              onClick={() => handleExtraWireChange(extraWireMetres + 5)}
+                              className="h-6 w-6 rounded border border-slate-300 bg-white font-bold hover:bg-slate-50"
+                            >
+                              +
+                            </button>
+                          </div>
+                        )}
                         {line.solarSplit && (
                           <div className="mt-1.5 rounded-md border border-sky-200/80 bg-sky-50/80 px-2 py-1 text-[10px] text-sky-900 tabular-nums">
                             Turnkey GST split: 70% goods ({formatINR(line.solarSplit.goodsTaxable, 0)} @ 5% ={' '}
@@ -421,10 +713,10 @@ export default function QuoteWorkspace({
                           onChange={(e) =>
                             updateLineField(line.id, 'materialCost', e.target.value)
                           }
-                          className={`w-[74px] rounded-md border px-1.5 py-1 text-right text-xs tabular-nums focus:border-blue-500 focus:outline-none ${
+                          className={`w-[74px] rounded-lg px-1.5 py-1 text-right text-xs tabular-nums ${
                             line.materialCost === null
-                              ? 'border-rose-400 bg-rose-50 text-rose-800'
-                              : 'border-slate-200/90 bg-white/80 text-slate-900'
+                              ? 'border border-rose-400 bg-rose-50/90 text-rose-800 shadow-[inset_2px_2px_4px_rgba(225,29,72,0.08)] focus:border-rose-500 focus:outline-none'
+                              : 'neu-input text-slate-900'
                           }`}
                         />
                       </td>
@@ -513,8 +805,69 @@ export default function QuoteWorkspace({
                     onChange={(e) =>
                       onUpdateExtraExpenses(Math.max(0, parseFloat(e.target.value) || 0))
                     }
-                    className="w-24 rounded-md border border-slate-200/90 bg-white/85 px-2.5 py-1 text-right tabular-nums focus:border-blue-500 focus:outline-none"
+                    className="neu-input w-24 rounded-lg px-2.5 py-1 text-right tabular-nums"
                   />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="neu-track inline-flex rounded-lg p-0.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountMode('pct')}
+                      className={`rounded-md px-1.5 py-0.5 transition ${
+                        discountMode === 'pct'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountMode('amt')}
+                      className={`rounded-md px-1.5 py-0.5 transition ${
+                        discountMode === 'amt'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      ₹
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder={discountMode === 'pct' ? 'Discount %' : 'Discount ₹'}
+                    value={discountDraft}
+                    onChange={(e) => setDiscountDraft(e.target.value)}
+                    className="neu-input w-28 rounded-lg px-2.5 py-1 text-xs tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = parseFloat(discountDraft);
+                      if (Number.isFinite(val) && val > 0) {
+                        onUpdateDiscount(
+                          discountMode === 'pct'
+                            ? { pct: val, amount: null }
+                            : { pct: null, amount: val }
+                        );
+                        setDiscountDraft('');
+                      }
+                    }}
+                    className="neu-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                  >
+                    Apply Discount
+                  </button>
+                  {(discountPct || discountAmount) && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateDiscount({ pct: null, amount: null })}
+                      className="rounded-xl border border-rose-200 bg-rose-500/15 px-2 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/25"
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -524,7 +877,7 @@ export default function QuoteWorkspace({
                     placeholder="Final deal ₹ (incl. GST)"
                     value={finalPriceDraft}
                     onChange={(e) => setFinalPriceDraft(e.target.value)}
-                    className="w-44 rounded-md border border-slate-200/90 bg-white/85 px-2.5 py-1 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                    className="neu-input w-44 rounded-lg px-2.5 py-1 text-xs tabular-nums"
                   />
                   <button
                     type="button"
@@ -535,7 +888,7 @@ export default function QuoteWorkspace({
                         setFinalPriceDraft('');
                       }
                     }}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                    className="rounded-xl bg-gradient-to-b from-slate-800 to-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.2)] transition hover:from-slate-700 hover:to-slate-900 active:scale-[0.98]"
                   >
                     Set Final Price
                   </button>
@@ -543,41 +896,92 @@ export default function QuoteWorkspace({
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-                <div className="glass-sub flex items-center gap-3.5 rounded-xl p-3.5 md:col-span-6">
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt="Demo 40% Advance UPI QR"
-                      className="h-24 w-24 shrink-0 rounded-lg border border-white bg-white p-1.5 shadow-sm"
-                    />
-                  ) : (
-                    <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white/80 text-[10px] text-slate-400">
-                      QR
+                {!isB2B ? (
+                  <div className="glass-sub flex items-center gap-3.5 rounded-xl p-3.5 md:col-span-6">
+                    {showQr && qrDataUrl ? (
+                      <img
+                        src={qrDataUrl}
+                        alt="Dynamic UPI QR"
+                        className="h-24 w-24 shrink-0 rounded-lg border border-white bg-white p-1.5 shadow-sm"
+                      />
+                    ) : (
+                      <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white/80 text-center px-1 text-[10px] text-slate-500">
+                        {paymentRequest?.label ?? 'No QR in Draft'}
+                      </div>
+                    )}
+                    <div className="space-y-1 text-xs">
+                      <div className="text-sm font-bold text-slate-900 tabular-nums">
+                        {paymentRequest?.showQr
+                          ? `${paymentRequest.label}: `
+                          : '40% Advance: '}
+                        <span className="text-blue-700">
+                          {formatINR(
+                            paymentRequest?.showQr
+                              ? paymentRequest.qrAmount
+                              : evaluation.advance40,
+                            0
+                          )}
+                        </span>
+                      </div>
+                      {paymentRequest && !paymentRequest.showQr && (
+                        <div className="text-[11px] font-semibold text-emerald-700">
+                          {paymentRequest.receiptSummary ?? paymentRequest.label}
+                        </div>
+                      )}
+                      {showQr && (
+                        <div className="text-[11px] text-slate-600">
+                          Demo VPA:{' '}
+                          <code className="rounded bg-white/90 border border-slate-200 px-1.5 py-0.5 text-slate-900">
+                            {seller.upiVpa}
+                          </code>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        <strong className="text-slate-900">Schedule:</strong>{' '}
+                        {seller.workSchedule}
+                      </p>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        <strong className="text-slate-900">Terms:</strong>{' '}
+                        {seller.paymentTerms}
+                      </p>
                     </div>
-                  )}
-                  <div className="space-y-1 text-xs">
-                    <div className="text-sm font-bold text-slate-900 tabular-nums">
-                      40% Advance: <span className="text-blue-700">{formatINR(evaluation.advance40, 0)}</span>
+                  </div>
+                ) : (
+                  <div className="glass-sub flex flex-col justify-center gap-1.5 rounded-xl p-3.5 md:col-span-6 text-xs">
+                    <div className="text-sm font-bold text-slate-900">
+                      B2B Commercial BOQ Estimate
                     </div>
-                    <div className="text-[11px] text-slate-600">
-                      Demo VPA:{' '}
-                      <code className="rounded bg-white/90 border border-slate-200 px-1.5 py-0.5 text-slate-900">
-                        {DEMO_COMPANY.upiVpa}
-                      </code>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      <strong className="text-slate-900">Schedule:</strong>{' '}
-                      {DEMO_COMPANY.workSchedule}
+                    <p className="text-[11px] font-semibold text-amber-800">
+                      ESTIMATE - NOT A TAX INVOICE (UPI QR &amp; payment links hidden)
                     </p>
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      <strong className="text-slate-900">Terms:</strong>{' '}
-                      {DEMO_COMPANY.paymentTerms}
+                    {b2bMarginOverride20 && (
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/90 px-2.5 py-1.5 text-xs font-bold text-blue-900 tabular-nums">
+                        Estimate: {formatINR(evaluation.taxableTotal, 0)} (includes 20% estimated margin)
+                      </div>
+                    )}
+                    <p className="text-[11px] text-slate-600">
+                      <strong className="text-slate-900">Schedule:</strong> {seller.workSchedule}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      <strong className="text-slate-900">Terms:</strong> {seller.paymentTerms}
                     </p>
                   </div>
-                </div>
+                )}
 
                 <div className="glass-sub flex flex-col justify-between gap-3 rounded-xl p-3.5 md:col-span-6">
                   <div className="space-y-1.5 text-xs tabular-nums">
+                    {!isB2B && (
+                      <div className="rounded-md bg-slate-900/5 px-2 py-1 text-[11px] font-bold text-slate-800">
+                        Final Price: {formatINR(evaluation.grandTotal, 0)} | Your Profit:{' '}
+                        {formatINR(evaluation.netProfit, 0)}
+                      </div>
+                    )}
+                    {evaluation.discountAmountApplied > 0 && (
+                      <div className="flex justify-between text-emerald-700 font-medium">
+                        <span>Discount ({evaluation.discountPctApplied.toFixed(1)}%)</span>
+                        <span>-₹{evaluation.discountAmountApplied.toFixed(2)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-slate-600">
                       <span>Taxable Value (Excl. GST)</span>
                       <span className="font-medium text-slate-900">
@@ -638,11 +1042,12 @@ export default function QuoteWorkspace({
                           quoteNumber,
                           customer,
                           evaluation,
-                          qrDataUrl: qrDataUrl || undefined,
+                          qrDataUrl: showQr ? qrDataUrl || undefined : undefined,
+                          paymentRequest,
                         });
                         onQuoteSaved('pdf');
                       }}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/90 bg-white/80 px-3 py-2 text-xs font-semibold text-slate-900 transition hover:bg-white"
+                      className="neu-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900"
                     >
                       <FileDown className="h-4 w-4 text-blue-600" />
                       Download PDF

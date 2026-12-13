@@ -2,9 +2,14 @@
 
 import React, { useState } from 'react';
 import { BookOpen, PlusCircle } from 'lucide-react';
-import { formatCustomerLabel, SEED_CUSTOMERS } from '@/data/customers';
 import {
-  computeAllBalances,
+  ALL_CUSTOMERS,
+  CustomerProfile,
+  formatCustomerLabel,
+} from '@/data/customers';
+import { Deal } from '@/lib/deal';
+import {
+  computeAllDerivedDues,
   LedgerEntry,
   SavedQuote,
 } from '@/lib/ledger';
@@ -12,6 +17,8 @@ import { formatINR } from '@/lib/marginEngine';
 
 interface KhataLedgerProps {
   entries: LedgerEntry[];
+  deals: Deal[];
+  customers?: CustomerProfile[];
   savedQuotes: SavedQuote[];
   onAddEntry: (params: {
     customerId: string;
@@ -23,15 +30,17 @@ interface KhataLedgerProps {
 
 export default function KhataLedger({
   entries,
+  deals,
+  customers = ALL_CUSTOMERS,
   savedQuotes,
   onAddEntry,
 }: KhataLedgerProps) {
-  const [customerId, setCustomerId] = useState(SEED_CUSTOMERS[0].id);
+  const [customerId, setCustomerId] = useState(customers[0].id);
   const [entryType, setEntryType] = useState<'payment' | 'debit'>('payment');
   const [amount, setAmount] = useState('2000');
   const [note, setNote] = useState('Payment received');
 
-  const balances = computeAllBalances(entries);
+  const balances = computeAllDerivedDues(deals, customers);
   const totalReceivable = balances.reduce(
     (sum, b) => sum + Math.max(0, b.balance),
     0
@@ -107,9 +116,9 @@ export default function KhataLedger({
               aria-label="Ledger customer"
               value={customerId}
               onChange={(e) => setCustomerId(e.target.value)}
-              className="rounded-lg border border-slate-200/90 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none sm:col-span-4"
+              className="neu-input rounded-xl px-2.5 py-1.5 text-xs text-slate-900 sm:col-span-4"
             >
-              {SEED_CUSTOMERS.map((c) => (
+              {customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {formatCustomerLabel(c)}
                 </option>
@@ -121,7 +130,7 @@ export default function KhataLedger({
               onChange={(e) =>
                 setEntryType(e.target.value as 'payment' | 'debit')
               }
-              className="rounded-lg border border-slate-200/90 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none sm:col-span-2"
+              className="neu-input rounded-xl px-2.5 py-1.5 text-xs text-slate-900 sm:col-span-2"
             >
               <option value="payment">Payment (-)</option>
               <option value="debit">Due (+)</option>
@@ -132,18 +141,18 @@ export default function KhataLedger({
               placeholder="Amount ₹"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              className="rounded-lg border border-slate-200/90 bg-white/80 px-2.5 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none sm:col-span-2"
+              className="neu-input rounded-xl px-2.5 py-1.5 text-xs tabular-nums sm:col-span-2"
             />
             <input
               type="text"
               placeholder="Note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="rounded-lg border border-slate-200/90 bg-white/80 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none sm:col-span-2"
+              className="neu-input rounded-xl px-2.5 py-1.5 text-xs sm:col-span-2"
             />
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 sm:col-span-2"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:from-blue-500 hover:to-blue-700 active:scale-[0.98] sm:col-span-2"
             >
               <PlusCircle className="h-3.5 w-3.5" />
               Record

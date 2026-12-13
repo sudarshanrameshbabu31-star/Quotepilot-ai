@@ -14,11 +14,16 @@ import {
 } from 'lucide-react';
 import { CatalogItem, RateHistoryEntry } from '@/data/catalog';
 import { formatINR, QuoteEvaluation } from '@/lib/marginEngine';
+import MarginWhisper from '@/components/quote/MarginWhisper';
 
 interface MarginCoachBannerProps {
   evaluation: QuoteEvaluation;
   staleItems: (CatalogItem & { rateHistory: RateHistoryEntry[] })[];
   appliedInterpretation?: string | null;
+  whatIfEvaluation?: QuoteEvaluation | null;
+  whatIfLabel?: string | null;
+  onClearWhatIf?: () => void;
+  onApplySafeCounter?: (maxSafeDiscountPct: number, maxSafeDiscountAmount: number) => void;
   onRateDecision: (
     sku: string,
     direction: 'same' | 'up' | 'down',
@@ -58,7 +63,7 @@ function MarginGaugeBar({ evaluation }: { evaluation: QuoteEvaluation }) {
                 className={`h-2 w-2 rounded-full ${
                   marginCheckAdvisory.light === 'RED'
                     ? 'bg-rose-600'
-                    : marginCheckAdvisory.light === 'YELLOW'
+                    : marginCheckAdvisory.light === 'AMBER'
                     ? 'bg-amber-600'
                     : 'bg-emerald-600'
                 }`}
@@ -73,7 +78,7 @@ function MarginGaugeBar({ evaluation }: { evaluation: QuoteEvaluation }) {
       </div>
 
       {/* Spectrum Track */}
-      <div className="relative mt-2.5 h-2.5 w-full rounded-full bg-slate-200/80 overflow-visible">
+      <div className="neu-well relative mt-2.5 h-3 w-full rounded-full overflow-visible">
         <div
           className="absolute inset-y-0 left-0 rounded-l-full bg-rose-300/80"
           style={{ width: `${floorPct}%` }}
@@ -105,7 +110,7 @@ function MarginGaugeBar({ evaluation }: { evaluation: QuoteEvaluation }) {
             className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow transition-all duration-300 ${
               marginCheckAdvisory.light === 'RED'
                 ? 'bg-rose-600'
-                : marginCheckAdvisory.light === 'YELLOW'
+                : marginCheckAdvisory.light === 'AMBER'
                 ? 'bg-amber-600'
                 : 'bg-emerald-600'
             }`}
@@ -121,6 +126,10 @@ export default function MarginCoachBanner({
   evaluation,
   staleItems,
   appliedInterpretation,
+  whatIfEvaluation,
+  whatIfLabel,
+  onClearWhatIf,
+  onApplySafeCounter,
   onRateDecision,
   onUpdateAllStaleRates,
   onApplyCounterOffer,
@@ -129,7 +138,8 @@ export default function MarginCoachBanner({
   const [rateCheckExpanded, setRateCheckExpanded] = useState(false);
   const [rateCheckDismissed, setRateCheckDismissed] = useState(false);
 
-  const hasLines = evaluation.lines.length > 0;
+  const activeEval = whatIfEvaluation ?? evaluation;
+  const hasLines = activeEval.lines.length > 0;
 
   const lightStyles = !hasLines
     ? {
@@ -147,15 +157,15 @@ export default function MarginCoachBanner({
           pill: 'bg-emerald-50/90 text-emerald-800 border-emerald-200',
           profitColor: 'text-emerald-700',
           icon: <CheckCircle2 className="h-4 w-4 text-emerald-600" />,
-          label: 'GREEN · Above Floor + 5 pts',
+          label: `GREEN · >= ${activeEval.minMarginFloorPct.toFixed(0)}% Floor`,
         },
-        YELLOW: {
+        AMBER: {
           rail: 'border-l-amber-500',
           surface: 'glass-panel',
           pill: 'bg-amber-50/90 text-amber-800 border-amber-200',
           profitColor: 'text-amber-700',
           icon: <AlertTriangle className="h-4 w-4 text-amber-600" />,
-          label: 'YELLOW · At Floor to +5 pts',
+          label: `AMBER · Below ${activeEval.minMarginFloorPct.toFixed(0)}% Floor`,
         },
         RED: {
           rail: 'border-l-rose-500',
@@ -163,9 +173,9 @@ export default function MarginCoachBanner({
           pill: 'bg-rose-50/90 text-rose-800 border-rose-200',
           profitColor: 'text-rose-700',
           icon: <ShieldAlert className="h-4 w-4 text-rose-600" />,
-          label: 'RED · Below Cost Floor',
+          label: 'RED · Negative Margin',
         },
-      }[evaluation.trafficLight];
+      }[activeEval.trafficLight];
 
   return (
     <div className="space-y-2.5">
@@ -180,7 +190,7 @@ export default function MarginCoachBanner({
               {lightStyles.label}
             </span>
             <span className="text-xs text-slate-600">
-              Markup on cost basis (advisory only)
+              Margin (markup on cost) · seller only
             </span>
           </div>
           <span className="text-[11px] text-slate-500">
@@ -193,14 +203,14 @@ export default function MarginCoachBanner({
             <div className="mt-3.5 grid grid-cols-2 gap-3 lg:grid-cols-12">
               <div className="glass-sub col-span-2 rounded-xl px-3.5 py-2.5 lg:col-span-4">
                 <div className="text-[11px] font-medium text-slate-600">
-                  Your profit after expenses
+                  Margin (markup on cost){whatIfEvaluation ? ' · What-If' : ''}
                 </div>
                 <div className={`mt-0.5 flex items-baseline gap-2 tabular-nums ${lightStyles.profitColor}`}>
                   <span className="text-2xl font-extrabold tracking-tight">
-                    {formatINR(evaluation.profit, 0)}
+                    {formatINR(activeEval.netProfit, 0)}
                   </span>
                   <span className="text-xs font-bold">
-                    ({(evaluation.profitPctOnCost * 100).toFixed(1)}%)
+                    ({activeEval.marginPct.toFixed(1)}%)
                   </span>
                 </div>
               </div>
@@ -208,46 +218,43 @@ export default function MarginCoachBanner({
               <div className="glass-sub rounded-xl px-3 py-2.5 lg:col-span-2">
                 <div className="text-[11px] text-slate-600">Total Cost (Excl. GST)</div>
                 <div className="mt-1 text-sm font-bold text-slate-900 tabular-nums">
-                  {formatINR(evaluation.totalCost, 0)}
+                  {formatINR(activeEval.totalCost, 0)}
                 </div>
               </div>
 
               <div className="glass-sub rounded-xl px-3 py-2.5 lg:col-span-3">
                 <div className="text-[11px] text-slate-600">
-                  Floor ({(evaluation.minMarginPct * 100).toFixed(0)}% markup)
+                  Floor ({activeEval.minMarginFloorPct.toFixed(0)}% markup)
                 </div>
                 <div className="mt-1 text-sm font-bold text-slate-900 tabular-nums">
-                  {formatINR(evaluation.floor, 0)} + GST
+                  {formatINR(activeEval.floor, 0)} + GST
                 </div>
               </div>
 
               <div className="col-span-2 rounded-xl border border-blue-200/80 bg-blue-50/65 backdrop-blur-md px-3 py-2.5 lg:col-span-3">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold text-blue-800">
-                    Counter-Offer (₹10 ceil)
-                  </span>
-                  {onApplyCounterOffer && evaluation.counterOfferWithGst > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onApplyCounterOffer(evaluation.counterOfferWithGst)}
-                      title="Lock this counter-offer as final deal price"
-                      className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white transition hover:bg-blue-700"
-                    >
-                      Lock
-                      <ArrowUpRight className="h-3 w-3" />
-                    </button>
-                  )}
+                <div className="text-[11px] font-semibold text-blue-800">
+                  Safe Max Discount
                 </div>
                 <div className="mt-0.5 text-sm font-extrabold text-slate-900 tabular-nums">
-                  {formatINR(evaluation.counterOfferPreGst, 0)} + GST
+                  {Math.max(0, activeEval.maxSafeDiscountPct).toFixed(2)}% ({formatINR(Math.max(0, activeEval.maxSafeDiscountAmount), 0)})
                 </div>
                 <div className="text-[11px] text-slate-600 tabular-nums">
-                  {formatINR(evaluation.counterOfferWithGst, 0)} incl. GST
+                  {formatINR(activeEval.counterOfferWithGst, 0)} incl. GST floor
                 </div>
               </div>
             </div>
 
-            <MarginGaugeBar evaluation={evaluation} />
+            {/* Seller-only Margin Whisper Bar */}
+            <div className="mt-3">
+              <MarginWhisper
+                evaluation={activeEval}
+                whatIfLabel={whatIfLabel}
+                onClearWhatIf={onClearWhatIf}
+                onApplySafeCounter={onApplySafeCounter}
+              />
+            </div>
+
+            <MarginGaugeBar evaluation={activeEval} />
           </>
         ) : (
           <div className="glass-sub mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs text-slate-600">
@@ -279,7 +286,7 @@ export default function MarginCoachBanner({
             className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
               evaluation.marginCheckAdvisory.light === 'RED'
                 ? 'border-rose-200 bg-rose-50/90 text-rose-900'
-                : evaluation.marginCheckAdvisory.light === 'YELLOW'
+                : evaluation.marginCheckAdvisory.light === 'AMBER'
                 ? 'border-amber-200 bg-amber-50/90 text-amber-900'
                 : 'border-emerald-200 bg-emerald-50/90 text-emerald-900'
             }`}
@@ -375,14 +382,14 @@ export default function MarginCoachBanner({
                       <button
                         type="button"
                         onClick={() => onRateDecision(item.sku, 'same')}
-                        className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                        className="neu-btn rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-800"
                       >
                         Same
                       </button>
                       <button
                         type="button"
                         onClick={() => onRateDecision(item.sku, 'up', { percent: 5 })}
-                        className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                        className="rounded-lg border border-rose-200/90 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-500/20"
                       >
                         Up 5%
                       </button>
@@ -396,7 +403,7 @@ export default function MarginCoachBanner({
                             [item.sku]: e.target.value,
                           }))
                         }
-                        className="w-20 rounded-md border border-slate-300 px-2 py-1 text-[11px] tabular-nums"
+                        className="neu-input w-20 rounded-lg px-2 py-1 text-[11px] tabular-nums"
                       />
                       <button
                         type="button"

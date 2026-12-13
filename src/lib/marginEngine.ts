@@ -3,29 +3,47 @@ import {
   CatalogItem,
   DEMO_COMPANY,
   findCatalogItem,
+  getSellerForMode,
+  QuoteMode,
 } from '@/data/catalog';
 import { CustomerProfile } from '@/data/customers';
 
 export type CommandType =
   | 'create_quote'
+  | 'clone_quote'
+  | 'update_quote'
   | 'add_item'
   | 'remove_item'
   | 'change_qty'
   | 'add_template'
+  | 'add_catalog_item'
   | 'set_cost'
   | 'add_expense'
   | 'set_markup'
   | 'gst_extra'
   | 'gst_included'
+  | 'tax_mode'
+  | 'quote_mode'
   | 'check_margin'
   | 'set_final_price'
+  | 'apply_discount'
   | 'rate_update'
+  | 'add_customer'
+  | 'record_payment'
+  | 'accept_quote'
+  | 'mark_job'
+  | 'create_invoice'
   | 'who_owes'
   | 'undo';
 
 export interface ParsedCommand {
   type: CommandType;
   customerQuery?: string;
+  customerName?: string;
+  customerArea?: string;
+  customerPhone?: string;
+  customerGstin?: string;
+  customerProject?: string;
   sku?: string;
   itemQuery?: string;
   qty?: number;
@@ -33,6 +51,11 @@ export interface ParsedCommand {
   costField?: 'material' | 'labour' | 'travel' | 'other';
   amount?: number;
   percent?: number;
+  requested_discount_pct?: number;
+  requested_discount_amount?: number;
+  what_if?: boolean;
+  taxInclusive?: boolean;
+  quoteMode?: QuoteMode;
   templateName?: string;
   rateDirection?: 'same' | 'up' | 'down';
   missingPricePrompt?: string;
@@ -41,10 +64,12 @@ export interface ParsedCommand {
 export interface ParsedSpeechResult {
   commands: ParsedCommand[];
   detectedLanguage: 'en' | 'ta' | 'hi' | 'mixed';
+  detected_language?: 'ta-IN' | 'hi-IN' | 'en-IN';
+  confirmation_text?: string;
   confidence: number;
 }
 
-export type TrafficLight = 'GREEN' | 'YELLOW' | 'RED';
+export type TrafficLight = 'GREEN' | 'AMBER' | 'RED';
 
 export interface QuoteLineInput {
   id: string;
@@ -55,8 +80,10 @@ export interface QuoteLineInput {
   materialCost: number | null; // null => cost missing
   labourCost: number;
   otherCost: number; // travel/other per line
-  sellPrice: number; // pre-GST unit selling price
+  sellPrice: number; // unit selling price (GST-inclusive when taxInclusive=true, pre-GST when taxInclusive=false)
   isTypicalTemplate?: boolean;
+  includedItemsText?: string;
+  extraChargesNote?: string;
 }
 
 export interface SolarTurnkeySplit {
@@ -91,6 +118,8 @@ export interface EvaluatedLine {
   lineProfit: number;
   minMarginPct: number;
   isTypicalTemplate?: boolean;
+  includedItemsText?: string;
+  extraChargesNote?: string;
 }
 
 export interface QuoteEvaluation {
@@ -98,15 +127,28 @@ export interface QuoteEvaluation {
   countedLines: number;
   totalLines: number;
   hasMissingCosts: boolean;
+  taxInclusive: boolean;
+  quoteMode: QuoteMode;
+  b2bMarginOverride20: boolean;
   totalCost: number; // includes counted line costs + extraExpenses
   extraExpenses: number;
-  floor: number; // cost * (1 + weighted minMarginPct)
-  greenThreshold: number; // cost * (1 + weighted minMarginPct + 0.05)
-  minMarginPct: number;
+  floor: number; // cost * (1 + minMarginFloorPct / 100)
+  greenThreshold: number; // same as floor (GREEN >= floor)
+  minMarginPct: number; // ratio e.g. 0.12
+  minMarginFloorPct: number; // percentage e.g. 12
   taxableTotal: number;
+  netTaxable: number;
   profit: number;
+  netProfit: number;
   profitPctOnCost: number;
+  marginPct: number; // percentage e.g. 12.0
   trafficLight: TrafficLight;
+  isFloorBreached: boolean;
+  discountPctApplied: number;
+  discountAmountApplied: number;
+  preDiscountBasis: number;
+  maxSafeDiscountAmount: number;
+  maxSafeDiscountPct: number;
   customerStateCode: string;
   isIntraState: boolean;
   gstRuleBadge: string;
@@ -114,6 +156,7 @@ export interface QuoteEvaluation {
   sgst: number;
   igst: number;
   totalGst: number;
+  gst: number;
   calculatedGrandTotal: number;
   finalTotal: number | null;
   roundOff: number;
@@ -130,11 +173,14 @@ export interface QuoteEvaluation {
     light: TrafficLight;
     message: string;
   };
-  upiUri: string;
 }
 
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function floor2(value: number): number {
+  return Math.floor((value + 1e-9) * 100) / 100;
 }
 
 export function formatINR(amount: number, decimals = 0): string {
@@ -158,17 +204,6 @@ export function resolveCustomerStateCode(customer: CustomerProfile): string {
   if (s === 'telangana' || s === 'ts') return '36';
   if (s === 'maharashtra' || s === 'mh') return '27';
   return '99';
-}
-
-export function buildUpiUri(amount: number, note: string): string {
-  const params = new URLSearchParams({
-    pa: DEMO_COMPANY.upiVpa,
-    pn: DEMO_COMPANY.upiName,
-    am: Math.max(0, amount).toFixed(2),
-    cu: 'INR',
-    tn: note,
-  });
-  return `upi://pay?${params.toString()}`;
 }
 
 function computeLineGst(
@@ -198,32 +233,47 @@ function computeLineGst(
 function classifyMarkupLight(
   netTaxable: number,
   cost: number,
-  minMarginPct: number
+  minMarginFloorPct: number
 ): TrafficLight {
   if (cost <= 0) return 'GREEN';
-  const floor = cost * (1 + minMarginPct);
-  const greenThreshold = cost * (1 + minMarginPct + 0.05);
-  if (netTaxable + 0.005 < floor) return 'RED';
-  if (netTaxable + 0.005 < greenThreshold) return 'YELLOW';
+  const marginPct = ((netTaxable - cost) / cost) * 100;
+  if (marginPct < 0) return 'RED';
+  if (marginPct + 1e-6 < minMarginFloorPct) return 'AMBER';
   return 'GREEN';
 }
 
 /**
  * Evaluates all quote lines, costs, markup-on-cost margin guard, smart GST,
- * optional proportional discount from deal.finalTotal + round-off row,
- * and optional non-mutating check_margin advisory.
+ * inclusive/exclusive pricing, profit-safe discount, optional proportional
+ * discount from deal.finalTotal + round-off row, and optional non-mutating check_margin advisory.
  */
 export function evaluateQuote(params: {
   lines: QuoteLineInput[];
   customer: CustomerProfile;
   extraExpenses?: number;
+  taxInclusive?: boolean;
+  quoteMode?: QuoteMode;
+  b2bMarginOverride20?: boolean;
+  minMarginFloorPct?: number;
+  discountPct?: number | null;
+  discountAmount?: number | null;
   finalTotal?: number | null;
   advisoryOffer?: { amount: number; includesGst: boolean } | null;
   catalogLookup?: (sku: string) => CatalogItem | undefined;
 }): QuoteEvaluation {
   const lookup = params.catalogLookup ?? findCatalogItem;
+  const quoteMode: QuoteMode = params.quoteMode ?? 'B2C_FAST';
+  const seller = getSellerForMode(quoteMode);
+  const b2bMarginOverride20 = quoteMode === 'B2B_PROJECT' && Boolean(params.b2bMarginOverride20);
+  const taxInclusive = params.taxInclusive ?? (quoteMode === 'B2C_FAST');
+  const minMarginFloorPct =
+    params.minMarginFloorPct !== undefined && Number.isFinite(params.minMarginFloorPct)
+      ? Math.max(0, params.minMarginFloorPct)
+      : seller.minMarginFloorPct;
+  const minMarginPct = minMarginFloorPct / 100;
+
   const customerStateCode = resolveCustomerStateCode(params.customer);
-  const isIntraState = customerStateCode === DEMO_COMPANY.stateCode;
+  const isIntraState = customerStateCode === seller.stateCode;
 
   const gstRuleBadge = params.customer.gstin
     ? `Customer GSTIN ${customerStateCode}... -> ${
@@ -244,20 +294,34 @@ export function evaluateQuote(params: {
     .filter((x): x is { input: QuoteLineInput; item: CatalogItem } => x !== null);
 
   if (validPairs.length === 0) {
+    const emptyFloor = round2(extraExpenses * (1 + minMarginPct));
     return {
       lines: [],
       countedLines: 0,
       totalLines: 0,
       hasMissingCosts: false,
+      taxInclusive,
+      quoteMode,
+      b2bMarginOverride20,
       totalCost: extraExpenses,
       extraExpenses,
-      floor: extraExpenses,
-      greenThreshold: extraExpenses,
-      minMarginPct: 0.15,
+      floor: emptyFloor,
+      greenThreshold: emptyFloor,
+      minMarginPct,
+      minMarginFloorPct,
       taxableTotal: 0,
+      netTaxable: 0,
       profit: -extraExpenses,
+      netProfit: -extraExpenses,
       profitPctOnCost: 0,
+      marginPct: 0,
       trafficLight: 'GREEN',
+      isFloorBreached: false,
+      discountPctApplied: 0,
+      discountAmountApplied: 0,
+      preDiscountBasis: 0,
+      maxSafeDiscountAmount: 0,
+      maxSafeDiscountPct: 0,
       customerStateCode,
       isIntraState,
       gstRuleBadge,
@@ -265,6 +329,7 @@ export function evaluateQuote(params: {
       sgst: 0,
       igst: 0,
       totalGst: 0,
+      gst: 0,
       calculatedGrandTotal: 0,
       finalTotal: params.finalTotal ?? null,
       roundOff: 0,
@@ -272,24 +337,19 @@ export function evaluateQuote(params: {
       advance40: 0,
       counterOfferPreGst: 0,
       counterOfferWithGst: 0,
-      upiUri: buildUpiUri(0, `Quote Advance - ${params.customer.name}`),
     };
   }
 
-  // First pass: pre-discount taxable & cost
+  // First pass: pre-discount taxable, GST & cost
   let rawTaxableTotal = 0;
+  let rawTotalGst = 0;
   let rawGrandTotal = 0;
   let countedLines = 0;
   let totalCost = extraExpenses;
-  let weightedFloor = extraExpenses;
 
   const firstPass = validPairs.map(({ input, item }) => {
     const qty = Math.max(1, Math.round(input.qty));
     const unitSell = Math.max(0, input.sellPrice);
-    const rawTaxable = round2(unitSell * qty);
-    const { gst: rawGst } = computeLineGst(rawTaxable, item);
-    rawTaxableTotal += rawTaxable;
-    rawGrandTotal += round2(rawTaxable + rawGst);
 
     const costCounted =
       input.materialCost !== null && Number.isFinite(input.materialCost);
@@ -305,45 +365,140 @@ export function evaluateQuote(params: {
 
     if (costCounted) {
       totalCost += lineCost;
-      weightedFloor += round2(lineCost * (1 + item.minMarginPct));
     }
+
+    const rawLineInputTotal = round2(unitSell * qty);
+    const blendedRate = item.solarTurnkey ? 0.089 : item.gstPct / 100;
+
+    let rawTaxable = 0;
+    let rawGst = 0;
+    let rawTotal = 0;
+
+    if (b2bMarginOverride20 && costCounted) {
+      rawTaxable = round2(lineCost * 1.2);
+      rawGst = computeLineGst(rawTaxable, item).gst;
+      rawTotal = round2(rawTaxable + rawGst);
+    } else if (taxInclusive) {
+      rawTotal = rawLineInputTotal;
+      rawTaxable = round2(rawTotal / (1 + blendedRate));
+      rawGst = round2(rawTotal - rawTaxable);
+    } else {
+      rawTaxable = rawLineInputTotal;
+      rawGst = computeLineGst(rawTaxable, item).gst;
+      rawTotal = round2(rawTaxable + rawGst);
+    }
+
+    rawTaxableTotal += rawTaxable;
+    rawTotalGst += rawGst;
+    rawGrandTotal += rawTotal;
 
     return {
       input,
       item,
       qty,
       unitSell,
+      blendedRate,
       rawTaxable,
+      rawTotal,
       costCounted,
       lineCost,
     };
   });
 
+  rawTaxableTotal = round2(rawTaxableTotal);
+  rawTotalGst = round2(rawTotalGst);
+  rawGrandTotal = round2(rawGrandTotal);
   totalCost = round2(totalCost);
-  weightedFloor = round2(weightedFloor);
 
-  const minMarginPct =
-    totalCost > 0 ? (weightedFloor - totalCost) / totalCost : 0.15;
-  const greenThreshold = round2(totalCost * (1 + minMarginPct + 0.05));
+  const netTaxableMin = round2(totalCost * (1 + minMarginFloorPct / 100));
+  const weightedFloor = netTaxableMin;
+  const greenThreshold = netTaxableMin;
 
-  // If deal.finalTotal is explicitly set via set_final_price, spread discount proportionally
+  const blendedGstRate =
+    rawTaxableTotal > 0 ? rawTotalGst / rawTaxableTotal : 0.18;
+  const currentBasis = taxInclusive ? rawGrandTotal : rawTaxableTotal;
+  const minBasis = taxInclusive
+    ? netTaxableMin * (1 + blendedGstRate)
+    : netTaxableMin;
+
+  const maxSafeDiscountAmount =
+    currentBasis > minBasis ? floor2(currentBasis - minBasis) : 0;
+  const maxSafeDiscountPct =
+    currentBasis > 0 ? floor2((maxSafeDiscountAmount / currentBasis) * 100) : 0;
+
+  // Discount or finalTotal override
   const hasFinalOverride =
     params.finalTotal !== null &&
     params.finalTotal !== undefined &&
     Number.isFinite(params.finalTotal) &&
     params.finalTotal > 0;
 
-  const scaleFactor =
-    hasFinalOverride && rawGrandTotal > 0 && params.finalTotal
-      ? params.finalTotal / rawGrandTotal
-      : 1;
+  let discountAmountApplied = 0;
+  let discountPctApplied = 0;
+  let scaleFactor = 1;
+
+  if (hasFinalOverride && rawGrandTotal > 0 && params.finalTotal) {
+    scaleFactor = params.finalTotal / rawGrandTotal;
+  } else if (
+    params.discountAmount !== null &&
+    params.discountAmount !== undefined &&
+    Number.isFinite(params.discountAmount) &&
+    params.discountAmount > 0 &&
+    currentBasis > 0
+  ) {
+    discountAmountApplied = round2(Math.min(currentBasis, params.discountAmount));
+    discountPctApplied = round2((discountAmountApplied / currentBasis) * 100);
+    const targetBasis = round2(Math.max(0, currentBasis - discountAmountApplied));
+    scaleFactor = targetBasis / currentBasis;
+  } else if (
+    params.discountPct !== null &&
+    params.discountPct !== undefined &&
+    Number.isFinite(params.discountPct) &&
+    params.discountPct > 0 &&
+    currentBasis > 0
+  ) {
+    const clampedPct = Math.min(100, Math.max(0, params.discountPct));
+    discountAmountApplied = round2(currentBasis * (clampedPct / 100));
+    discountPctApplied = round2(clampedPct);
+    const targetBasis = round2(Math.max(0, currentBasis - discountAmountApplied));
+    scaleFactor = targetBasis / currentBasis;
+  }
 
   const evaluatedLines: EvaluatedLine[] = firstPass.map(
-    ({ input, item, qty, unitSell, rawTaxable, costCounted, lineCost }, idx) => {
-      const lineTaxable = round2(rawTaxable * scaleFactor);
+    (
+      { input, item, qty, unitSell, blendedRate, rawTaxable, rawTotal, costCounted, lineCost },
+      idx
+    ) => {
+      let lineTaxable = 0;
+      let lineGst = 0;
+      let lineTotal = 0;
+      let solarSplit: SolarTurnkeySplit | undefined;
+
+      if (taxInclusive && !hasFinalOverride && !b2bMarginOverride20) {
+        lineTotal = round2(rawTotal * scaleFactor);
+        lineTaxable = round2(lineTotal / (1 + blendedRate));
+        lineGst = round2(lineTotal - lineTaxable);
+        if (item.solarTurnkey) {
+          const goodsTaxable = round2(lineTaxable * 0.7);
+          const serviceTaxable = round2(lineTaxable - goodsTaxable);
+          const goodsGst5 = round2(goodsTaxable * 0.05);
+          const serviceGst18 = round2(lineGst - goodsGst5);
+          solarSplit = {
+            goodsTaxable,
+            goodsGst5,
+            serviceTaxable,
+            serviceGst18,
+          };
+        }
+      } else {
+        lineTaxable = round2(rawTaxable * scaleFactor);
+        const gstResult = computeLineGst(lineTaxable, item);
+        lineGst = gstResult.gst;
+        solarSplit = gstResult.solarSplit;
+        lineTotal = round2(lineTaxable + lineGst);
+      }
+
       const effectiveUnitPrice = qty > 0 ? round2(lineTaxable / qty) : unitSell;
-      const { gst: lineGst, solarSplit } = computeLineGst(lineTaxable, item);
-      const lineTotal = round2(lineTaxable + lineGst);
       const lineProfit = costCounted ? round2(lineTaxable - lineCost) : 0;
 
       return {
@@ -371,6 +526,8 @@ export function evaluateQuote(params: {
         lineProfit,
         minMarginPct: item.minMarginPct,
         isTypicalTemplate: input.isTypicalTemplate,
+        includedItemsText: input.includedItemsText,
+        extraChargesNote: input.extraChargesNote,
       };
     }
   );
@@ -396,7 +553,9 @@ export function evaluateQuote(params: {
 
   const profit = round2(taxableTotal - totalCost);
   const profitPctOnCost = totalCost > 0 ? profit / totalCost : 0;
-  const trafficLight = classifyMarkupLight(taxableTotal, totalCost, minMarginPct);
+  const marginPct = totalCost > 0 ? round2((profit / totalCost) * 100) : 100;
+  const trafficLight = classifyMarkupLight(taxableTotal, totalCost, minMarginFloorPct);
+  const isFloorBreached = totalCost > 0 && marginPct + 1e-6 < minMarginFloorPct;
 
   const effectiveTaxFactor =
     taxableTotal > 0 ? calculatedGrandTotal / taxableTotal : 1.18;
@@ -409,25 +568,25 @@ export function evaluateQuote(params: {
   // and recompute each line's GST from its own rate.
   let marginCheckAdvisory: QuoteEvaluation['marginCheckAdvisory'];
   if (params.advisoryOffer && params.advisoryOffer.amount > 0) {
-    let netTaxable = round2(params.advisoryOffer.amount);
+    let netTaxableAdv = round2(params.advisoryOffer.amount);
     if (params.advisoryOffer.includesGst && rawGrandTotal > 0) {
       const k = params.advisoryOffer.amount / rawGrandTotal;
-      netTaxable = round2(
+      netTaxableAdv = round2(
         firstPass.reduce((sum, p) => sum + round2(p.rawTaxable * k), 0)
       );
     } else if (params.advisoryOffer.includesGst) {
-      netTaxable = round2(params.advisoryOffer.amount / effectiveTaxFactor);
+      netTaxableAdv = round2(params.advisoryOffer.amount / effectiveTaxFactor);
     }
-    const advProfit = round2(netTaxable - totalCost);
+    const advProfit = round2(netTaxableAdv - totalCost);
     const advMarkup = totalCost > 0 ? advProfit / totalCost : 0;
-    const advLight = classifyMarkupLight(netTaxable, totalCost, minMarginPct);
+    const advLight = classifyMarkupLight(netTaxableAdv, totalCost, minMarginFloorPct);
     const advPctStr = `${(advMarkup * 100).toFixed(1)}%`;
-    const minStr = `${(minMarginPct * 100).toFixed(1)}%`;
+    const minStr = `${minMarginFloorPct.toFixed(1)}%`;
     const message =
       advLight === 'RED'
         ? `At ${formatINR(params.advisoryOffer.amount, 0)} (${
             params.advisoryOffer.includesGst ? 'all-in' : '+GST'
-          }), pre-GST value is ${formatINR(netTaxable, 0)} — profit ${formatINR(
+          }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — profit ${formatINR(
             advProfit,
             0
           )} (${advPctStr} on cost, below ${minStr} floor of ${formatINR(
@@ -437,16 +596,16 @@ export function evaluateQuote(params: {
             counterOfferWithGst,
             0
           )} all-in).`
-        : advLight === 'YELLOW'
+        : advLight === 'AMBER'
         ? `At ${formatINR(params.advisoryOffer.amount, 0)} (${
             params.advisoryOffer.includesGst ? 'all-in' : '+GST'
-          }), pre-GST value is ${formatINR(netTaxable, 0)} — profit ${formatINR(
+          }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — profit ${formatINR(
             advProfit,
             0
-          )} (${advPctStr} on cost). Thin margin (YELLOW, floor ${minStr}).`
+          )} (${advPctStr} on cost). Thin margin (AMBER, floor ${minStr}).`
         : `At ${formatINR(params.advisoryOffer.amount, 0)} (${
             params.advisoryOffer.includesGst ? 'all-in' : '+GST'
-          }), pre-GST value is ${formatINR(netTaxable, 0)} — healthy profit ${formatINR(
+          }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — healthy profit ${formatINR(
             advProfit,
             0
           )} (${advPctStr} on cost, GREEN).`;
@@ -454,7 +613,7 @@ export function evaluateQuote(params: {
     marginCheckAdvisory = {
       targetAmount: params.advisoryOffer.amount,
       includesGst: params.advisoryOffer.includesGst,
-      netTaxable,
+      netTaxable: netTaxableAdv,
       profit: advProfit,
       markupPct: advMarkup,
       light: advLight,
@@ -469,15 +628,28 @@ export function evaluateQuote(params: {
     countedLines,
     totalLines: evaluatedLines.length,
     hasMissingCosts: countedLines < evaluatedLines.length,
+    taxInclusive,
+    quoteMode,
+    b2bMarginOverride20,
     totalCost,
     extraExpenses,
     floor: weightedFloor,
     greenThreshold,
     minMarginPct,
+    minMarginFloorPct,
     taxableTotal,
+    netTaxable: taxableTotal,
     profit,
+    netProfit: profit,
     profitPctOnCost,
+    marginPct,
     trafficLight,
+    isFloorBreached,
+    discountPctApplied,
+    discountAmountApplied,
+    preDiscountBasis: currentBasis,
+    maxSafeDiscountAmount,
+    maxSafeDiscountPct,
     customerStateCode,
     isIntraState,
     gstRuleBadge,
@@ -485,6 +657,7 @@ export function evaluateQuote(params: {
     sgst,
     igst,
     totalGst,
+    gst: totalGst,
     calculatedGrandTotal,
     finalTotal: params.finalTotal ?? null,
     roundOff,
@@ -493,9 +666,5 @@ export function evaluateQuote(params: {
     counterOfferPreGst,
     counterOfferWithGst,
     marginCheckAdvisory,
-    upiUri: buildUpiUri(
-      advance40,
-      `40pct advance - ${params.customer.name} (${params.customer.area})`
-    ),
   };
 }
