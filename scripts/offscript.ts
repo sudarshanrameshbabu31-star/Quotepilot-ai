@@ -10,7 +10,7 @@
  */
 
 import {
-  sanitizeGeminiResponse,
+  sanitizeLlmResponse,
   VALID_SKUS,
 } from '../src/lib/analyzeHelpers';
 import { parseCommandsWithFallback } from '../src/lib/fallbackParser';
@@ -89,8 +89,8 @@ for (let i = 0; i < PHRASES.length; i++) {
     assert(rawCmd.totalGst === undefined, `Phrase #${i + 1} set totalGst from free text`);
   }
 
-  // Also pass through sanitizeGeminiResponse with a simulated rogue LLM payload
-  const sanitized = sanitizeGeminiResponse(
+  // Also pass through sanitizeLlmResponse with a simulated rogue LLM payload
+  const sanitized = sanitizeLlmResponse(
     {
       transcript: phrase,
       detectedLanguage: parsed.detectedLanguage,

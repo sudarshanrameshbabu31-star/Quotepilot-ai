@@ -1,10 +1,23 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ChevronRight, Mic, MicOff, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  CheckCircle2,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Sparkles,
+  RotateCcw,
+  Square,
+  WifiOff,
+  RefreshCw,
+} from 'lucide-react';
 import { detectSpokenLanguage } from '@/lib/fallbackParser';
+import { SarvamLanguageCode } from '@/lib/marginEngine';
 
-export type SpeechLocaleChoice = 'auto' | 'en-IN' | 'ta-IN' | 'hi-IN';
+export type SpeechLocaleChoice = 'auto' | SarvamLanguageCode;
 
 export interface TrySayingChip {
   id: string;
@@ -39,7 +52,9 @@ export interface CopilotFeedItem {
   spokenText: string;
   replyText: string;
   detectedLanguage: 'en' | 'ta' | 'hi' | 'mixed';
-  engine: 'gemini' | 'fallback';
+  detectedBcp47?: SarvamLanguageCode;
+  engine: 'sarvam' | 'fallback';
+  model?: string;
   timestamp: string;
   notUnderstood?: boolean;
 }
@@ -67,36 +82,28 @@ const QUICK_TRY_CHIPS: Record<'en' | 'ta' | 'hi', string[]> = {
   ],
 };
 
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-interface SpeechRecognitionInstanceLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
+const LOCALE_OPTIONS: { value: SpeechLocaleChoice; label: string; title: string }[] = [
+  { value: 'auto', label: 'Auto', title: 'Auto-detect language' },
+  { value: 'en-IN', label: 'English', title: 'English (India)' },
+  { value: 'ta-IN', label: 'தமிழ்', title: 'Tamil' },
+  { value: 'hi-IN', label: 'हिन्दी', title: 'Hindi' },
+  { value: 'te-IN', label: 'తెలుగు', title: 'Telugu' },
+  { value: 'kn-IN', label: 'ಕನ್ನಡ', title: 'Kannada' },
+  { value: 'ml-IN', label: 'മലയാളം', title: 'Malayalam' },
+  { value: 'bn-IN', label: 'বাংলা', title: 'Bengali' },
+  { value: 'mr-IN', label: 'मराठी', title: 'Marathi' },
+  { value: 'gu-IN', label: 'ગુજરાતી', title: 'Gujarati' },
+  { value: 'pa-IN', label: 'ਪੰਜਾਬੀ', title: 'Punjabi' },
+  { value: 'od-IN', label: 'ଓଡ଼ିଆ', title: 'Odia' },
+];
 
-export interface AudioSubmitPayload {
-  audioBase64: string;
-  mimeType: string;
-  fallbackTranscript: string;
-}
+type RecordingStage =
+  | 'idle'
+  | 'listening'
+  | 'processing_audio'
+  | 'understanding'
+  | 'ready'
+  | 'error';
 
 interface CallTranscriptPanelProps {
   language: SpeechLocaleChoice;
@@ -106,59 +113,47 @@ interface CallTranscriptPanelProps {
   syncedTranscript?: { text: string; id: number } | null;
   isMuted: boolean;
   onToggleMute: () => void;
+  isSpeaking?: boolean;
+  onStopSpeaking?: () => void;
+  safariBlockedAudioUrl?: string | null;
+  onPlayBlockedAudio?: () => void;
+  sarvamConfigured?: boolean;
   sarvamApiKey?: string;
-  onReadAloud?: (text: string, lang: 'en' | 'ta' | 'hi' | 'mixed') => void;
+  onReadAloud?: (text: string, lang: 'en' | 'ta' | 'hi' | 'mixed', bcp47?: SarvamLanguageCode) => void;
   isAnalyzing: boolean;
   feed: CopilotFeedItem[];
   onRunTranscript: (text: string) => Promise<void>;
-  onRunAudio?: (payload: AudioSubmitPayload) => Promise<void>;
-  quoteLineCount?: number;
-  quoteTotalFormatted?: string;
-  onContinueToQuote?: () => void;
 }
 
 const LANG_LABEL: Record<'en' | 'ta' | 'hi' | 'mixed', string> = {
   en: 'English',
   ta: 'Tamil',
   hi: 'Hindi',
-  mixed: 'Mixed (EN/TA/HI)',
+  mixed: 'Mixed',
 };
-
-const LOCALE_OPTIONS: { value: SpeechLocaleChoice; label: string; title: string }[] = [
-  { value: 'auto', label: 'Auto', title: 'Auto-detect spoken language' },
-  { value: 'en-IN', label: 'EN', title: 'Lock browser speech to English (India)' },
-  { value: 'ta-IN', label: 'TA', title: 'Lock browser speech to Tamil (India)' },
-  { value: 'hi-IN', label: 'HI', title: 'Lock browser speech to Hindi (India)' },
-];
-
-function resolveRecognitionLocale(
-  choice: SpeechLocaleChoice,
-  detected: 'en' | 'ta' | 'hi' | 'mixed'
-): 'en-IN' | 'ta-IN' | 'hi-IN' {
-  if (choice !== 'auto') return choice;
-  if (detected === 'ta') return 'ta-IN';
-  if (detected === 'hi') return 'hi-IN';
-  if (typeof navigator !== 'undefined' && navigator.language) {
-    const nav = navigator.language.toLowerCase();
-    if (nav.startsWith('ta')) return 'ta-IN';
-    if (nav.startsWith('hi')) return 'hi-IN';
-  }
-  return 'en-IN';
-}
 
 const EQUALIZER_WEIGHTS = [0.4, 0.72, 0.55, 0.95, 0.68, 1, 0.78, 0.48, 0.88, 0.62, 0.84, 0.44];
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = typeof reader.result === 'string' ? reader.result : '';
-      const idx = res.indexOf(',');
-      resolve(idx >= 0 ? res.slice(idx + 1) : res);
-    };
-    reader.onerror = () => reject(new Error('Failed to read audio blob'));
-    reader.readAsDataURL(blob);
-  });
+function detectBestRecorderMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return '';
+}
+
+function checkOnDeviceSpeechSupport(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    SpeechRecognition?: { available?: unknown };
+  };
+  return Boolean(win.SpeechRecognition && typeof win.SpeechRecognition.available === 'function');
 }
 
 export default function CallTranscriptPanel({
@@ -169,76 +164,85 @@ export default function CallTranscriptPanel({
   syncedTranscript,
   isMuted,
   onToggleMute,
+  isSpeaking = false,
+  onStopSpeaking,
+  safariBlockedAudioUrl,
+  onPlayBlockedAudio,
+  sarvamConfigured = false,
   sarvamApiKey,
   onReadAloud,
   isAnalyzing,
   feed,
   onRunTranscript,
-  onRunAudio,
-  quoteLineCount = 0,
-  quoteTotalFormatted,
-  onContinueToQuote,
 }: CallTranscriptPanelProps) {
-  const [inputMode, setInputMode] = useState<'sarvam' | 'wispr'>('sarvam');
+  const [inputMode, setInputMode] = useState<'sarvam' | 'offline'>('sarvam');
   const [draft, setDraft] = useState('');
-  const [interimText, setInterimText] = useState('');
-  const [isRecording, setIsRecording] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [stage, setStage] = useState<RecordingStage>('idle');
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [volumePct, setVolumePct] = useState(0);
   const [micNotice, setMicNotice] = useState<string | null>(null);
   const [showFirstRunHint, setShowFirstRunHint] = useState(true);
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingOfflineBlob, setPendingOfflineBlob] = useState<Blob | null>(null);
+  const [onDeviceSupported, setOnDeviceSupported] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const chatBottomRef = useRef<HTMLDivElement>(null);
   const recordTimerRef = useRef<number | null>(null);
+  const tickIntervalRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
 
-  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
-  const finalBufferRef = useRef('');
-  const interimRef = useRef('');
-
-  const chronologicalFeed = useMemo(() => [...feed].reverse(), [feed]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
+    setOnDeviceSupported(checkOnDeviceSpeechSupport());
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (syncedTranscript?.text) {
-      finalBufferRef.current = syncedTranscript.text;
-      setInterimText('');
       setDraft(syncedTranscript.text);
     }
   }, [syncedTranscript]);
 
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [chronologicalFeed.length, isAnalyzing, isTranscribing]);
+    if (isAnalyzing) {
+      setStage('understanding');
+    } else if (stage === 'understanding') {
+      setStage('ready');
+    }
+  }, [isAnalyzing, stage]);
 
   const cleanupAudioGraph = () => {
     if (recordTimerRef.current !== null) {
       window.clearTimeout(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    if (tickIntervalRef.current !== null) {
+      window.clearInterval(tickIntervalRef.current);
+      tickIntervalRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
     if (audioCtxRef.current) {
-      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current.close().catch(() => { });
       audioCtxRef.current = null;
     }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
-    }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // Ignore stop error
-      }
-      recognitionRef.current = null;
     }
     setVolumePct(0);
   };
@@ -249,59 +253,64 @@ export default function CallTranscriptPanel({
     };
   }, []);
 
-  const startParallelSpeechRecognition = (choice: SpeechLocaleChoice) => {
-    if (typeof window === 'undefined') return;
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
+  const transcribeAudioBlob = async (blob: Blob) => {
+    setStage('processing_audio');
+    setMicNotice(null);
     try {
-      const rec = new SpeechRec();
-      rec.lang = resolveRecognitionLocale(choice, detectedLanguage);
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.onresult = (event) => {
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const chunk = event.results[i][0]?.transcript ?? '';
-          if (event.results[i].isFinal) {
-            finalBufferRef.current = `${finalBufferRef.current} ${chunk}`.trim();
-          } else {
-            interim += chunk;
-          }
-        }
-        interimRef.current = interim.trim();
-        setDraft(finalBufferRef.current);
-        setInterimText(interimRef.current);
-        const liveCombined = `${finalBufferRef.current} ${interimRef.current}`.trim();
-        if (liveCombined && onDetectedLanguageChange) {
-          onDetectedLanguageChange(detectSpokenLanguage(liveCombined));
-        }
+      const fd = new FormData();
+      const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+      fd.append('file', blob, `recording.${ext}`);
+      fd.append('language_code', language === 'auto' ? 'unknown' : language);
+
+      const headers: Record<string, string> = {};
+      if (sarvamApiKey?.trim()) {
+        headers['x-sarvam-api-key'] = sarvamApiKey.trim();
+      }
+
+      const res = await fetch('/api/stt', {
+        method: 'POST',
+        headers,
+        body: fd,
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        transcript?: string;
+        reason?: string;
       };
-      rec.onerror = () => {
-        // Silent — MediaRecorder is primary
-      };
-      rec.start();
-      recognitionRef.current = rec;
+
+      if (data.ok && data.transcript) {
+        setDraft(data.transcript);
+        setPendingOfflineBlob(null);
+        onDetectedLanguageChange?.(detectSpokenLanguage(data.transcript));
+        setStage('ready');
+        setMicNotice('Transcript ready — edit if needed, then press Send / Run.');
+        textareaRef.current?.focus();
+      } else {
+        setStage('error');
+        setMicNotice(
+          data.reason === 'missing_sarvam_key'
+            ? 'Sarvam STT key not configured on server. Type your command below or add a session key.'
+            : 'Could not transcribe audio. Tap Retry or type your command below.'
+        );
+      }
     } catch {
-      // Ignore if SpeechRecognition unavailable
+      setStage('error');
+      setMicNotice('Network error during transcription. Retry or type your command below.');
     }
   };
 
   const handleStartMic = async () => {
+    // Prevent assistant speech from being recorded
+    onStopSpeaking?.();
+
     if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setMicNotice('Microphone capture is not supported in this browser.');
+      setStage('error');
+      setMicNotice('Microphone capture is not supported in this browser. Type your quote below.');
       return;
     }
 
     setMicNotice(null);
-    finalBufferRef.current = '';
-    interimRef.current = '';
-    setDraft('');
-    setInterimText('');
+    setElapsedSec(0);
     audioChunksRef.current = [];
 
     try {
@@ -334,16 +343,7 @@ export default function CallTranscriptPanel({
         tick();
       }
 
-      const mimeType =
-        typeof MediaRecorder !== 'undefined' &&
-        MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : '';
-
+      const mimeType = detectBestRecorderMimeType();
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
         : new MediaRecorder(stream);
@@ -356,41 +356,35 @@ export default function CallTranscriptPanel({
 
       recorder.start(250);
       mediaRecorderRef.current = recorder;
-      setIsRecording(true);
+      setStage('listening');
 
-      // Cap recordings at 25s
+      tickIntervalRef.current = window.setInterval(() => {
+        setElapsedSec((s) => Math.min(25, s + 1));
+      }, 1000);
+
       recordTimerRef.current = window.setTimeout(() => {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-          setMicNotice('25s recording limit reached — transcribing...');
-          handleStopAndRun();
+          setMicNotice('25s recording limit reached — processing...');
+          handleStopMic();
         }
       }, MAX_RECORDING_MS);
-
-      startParallelSpeechRecognition(language);
     } catch (err) {
       cleanupAudioGraph();
+      setStage('error');
       const msg = err instanceof Error ? err.message : '';
       if (/denied|permission|NotAllowedError/i.test(msg)) {
-        setMicNotice(
-          'Microphone permission denied. Allow mic access in browser settings or use the text box / 3 demo samples below.'
-        );
+        setMicNotice('Microphone permission denied. Allow mic access or type below.');
       } else {
-        setMicNotice('Could not start microphone. Type or tap a demo sample below.');
+        setMicNotice('Could not start microphone. Type your command below.');
       }
     }
   };
 
-  const handleStopAndRun = async () => {
-    setIsRecording(false);
+  const handleStopMic = async () => {
     const recorder = mediaRecorderRef.current;
-
-    const fallbackText = `${finalBufferRef.current} ${interimRef.current}`.trim();
-    if (fallbackText) setDraft(fallbackText);
-    setInterimText('');
-
     if (!recorder || recorder.state === 'inactive') {
       cleanupAudioGraph();
-      if (fallbackText) await onRunTranscript(fallbackText);
+      setStage('idle');
       return;
     }
 
@@ -409,272 +403,357 @@ export default function CallTranscriptPanel({
     const blob = new Blob(audioChunksRef.current, { type: mimeType });
     audioChunksRef.current = [];
 
-    if (blob.size > 0) {
-      // 1. Try Sarvam STT (/api/stt) first
-      try {
-        setIsTranscribing(true);
-        const fd = new FormData();
-        fd.append('file', blob, mimeType.includes('mp4') ? 'recording.mp4' : 'recording.webm');
-        fd.append(
-          'language_code',
-          language === 'auto' ? 'unknown' : language
-        );
-        const sttHeaders: Record<string, string> = {};
-        if (sarvamApiKey?.trim()) {
-          sttHeaders['x-sarvam-api-key'] = sarvamApiKey.trim();
-        }
-        const sttRes = await fetch('/api/stt', {
-          method: 'POST',
-          headers: sttHeaders,
-          body: fd,
-        });
-        const sttData = (await sttRes.json()) as {
-          ok?: boolean;
-          fallback?: boolean;
-          transcript?: string;
-        };
-        if (sttData.ok && sttData.transcript) {
-          finalBufferRef.current = sttData.transcript;
-          setDraft(sttData.transcript);
-          onDetectedLanguageChange?.(detectSpokenLanguage(sttData.transcript));
-          setMicNotice('Transcript ready — review/edit and press Enter or Run Quote.');
-          textareaRef.current?.focus();
-          return;
-        }
-      } catch {
-        // Fall through to Gemini audio / SpeechRecognition
-      } finally {
-        setIsTranscribing(false);
-      }
-
-      // 2. Fallback to Gemini multimodal audio
-      if (onRunAudio) {
-        try {
-          const audioBase64 = await blobToBase64(blob);
-          await onRunAudio({
-            audioBase64,
-            mimeType,
-            fallbackTranscript: fallbackText,
-          });
-          return;
-        } catch {
-          // Fall through to transcript
-        }
-      }
+    if (blob.size === 0) {
+      setStage('error');
+      setMicNotice('Empty audio recorded. Tap the mic to retry or type below.');
+      return;
     }
 
-    if (fallbackText) {
-      finalBufferRef.current = fallbackText;
-      setDraft(fallbackText);
-      setMicNotice('Browser transcript ready — edit if needed and press Enter.');
-      textareaRef.current?.focus();
-    } else {
-      setMicNotice('No speech detected. Speak clearly or tap a sample below.');
+    if (inputMode === 'offline' || !navigator.onLine) {
+      setPendingOfflineBlob(blob);
+      setStage('idle');
+      setMicNotice(
+        'Saved temporarily in memory while offline. Tap "Retry transcription" once reconnected, or type below.'
+      );
+      return;
     }
-  };
 
-  const submitDraft = async () => {
-    const combined = `${draft} ${interimText}`.trim();
-    if (!combined || isAnalyzing) return;
-    finalBufferRef.current = '';
-    setInterimText('');
-    setDraft('');
-    setMicNotice(null);
-    await onRunTranscript(combined);
+    await transcribeAudioBlob(blob);
   };
 
   const handleRunManual = async (e: React.FormEvent) => {
     e.preventDefault();
-    await submitDraft();
-  };
-
-  const handleQuickPrompt = async (phrase: string) => {
-    if (isAnalyzing) return;
-    setIsRecording(false);
-    cleanupAudioGraph();
-    setMicNotice(null);
-    onDetectedLanguageChange?.(detectSpokenLanguage(phrase));
-    await onRunTranscript(phrase);
-  };
-
-  const handleSwitchInputMode = (mode: 'sarvam' | 'wispr') => {
-    setInputMode(mode);
-    if (mode === 'wispr') {
-      if (isRecording) {
-        setIsRecording(false);
-        try {
-          mediaRecorderRef.current?.stop();
-        } catch {
-          // ignore
-        }
-        cleanupAudioGraph();
-      }
-      setMicNotice(null);
-      window.setTimeout(() => textareaRef.current?.focus(), 0);
-    }
+    const text = draft.trim();
+    if (!text || isAnalyzing) return;
+    await onRunTranscript(text);
   };
 
   const activeChipLang: 'en' | 'ta' | 'hi' =
     language === 'ta-IN' || detectedLanguage === 'ta'
       ? 'ta'
       : language === 'hi-IN' || detectedLanguage === 'hi'
-      ? 'hi'
-      : 'en';
+        ? 'hi'
+        : 'en';
 
-  const hasText = Boolean(draft.trim() || interimText.trim());
+  const isSarvamReady = Boolean(sarvamConfigured || sarvamApiKey?.trim());
+
+  const examplePromptByLang: Record<'en' | 'ta' | 'hi', string> = {
+    ta: '“கார்த்திக்குக்கு 2 CCTV கேமரா, 5% டிஸ்கவுண்ட் கொடுங்க.”',
+    hi: '“कावेरी फैक्ट्री के लिए 1 इन्वर्टर, 5% डिस्काउंट दो।”',
+    en: '“Quote for Surya: 1 3kW solar turnkey, 5% discount.”',
+  };
+
+  const detectedShortLabel =
+    detectedLanguage === 'ta'
+      ? 'தமிழ்'
+      : detectedLanguage === 'hi'
+        ? 'हिन्दी'
+        : 'English';
+
+  const stageLabel: Record<RecordingStage, string> = {
+    idle: 'Tap to speak',
+    listening: `Listening · 00:${String(elapsedSec).padStart(2, '0')} / 00:25`,
+    processing_audio: 'Processing audio…',
+    understanding: 'Understanding request…',
+    ready: 'Quotation ready',
+    error: 'Tap to retry',
+  };
 
   return (
-    <section className="glass-panel flex flex-col rounded-2xl overflow-hidden lg:h-[calc(100vh-168px)] min-h-[500px]">
-      {/* ChatGPT-style Copilot Header */}
-      <div className="glass-header-bar flex flex-wrap items-center justify-between gap-2 px-4 py-3 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_rgba(79,70,229,0.38),inset_0_1px_0_rgba(255,255,255,0.4)]">
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-[14px] font-bold tracking-tight text-slate-900">
-                BolQuote Chat
-              </h2>
-              <span
-                title="Auto-detected spoken language"
-                className="rounded-full border border-indigo-200/90 bg-gradient-to-r from-blue-500/15 to-violet-500/15 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700"
-              >
-                {language === 'auto'
-                  ? `Auto · ${LANG_LABEL[detectedLanguage]}`
-                  : LANG_LABEL[detectedLanguage]}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-600">
-              Speak or type in English, தமிழ், or हिन्दी
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={onToggleMute}
-          title={isMuted ? 'Enable Voice Reply' : 'Disable Voice Reply'}
-          className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition ${
-            isMuted
-              ? 'neu-btn text-slate-700'
-              : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[0_4px_12px_rgba(79,70,229,0.3)]'
+    <section className="flex flex-col gap-3">
+      {/* Status Row: Sarvam AI pill on left + Language pill on right */}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold shadow-sm ${
+            !isOnline
+              ? 'border-amber-200 bg-amber-50/95 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-200'
+              : isSarvamReady
+                ? 'border-emerald-200 bg-emerald-50/95 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'border-slate-200 bg-white/85 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
           }`}
         >
-          {isMuted ? (
-            <VolumeX className="h-3.5 w-3.5 text-slate-500" />
-          ) : (
-            <Volume2 className="h-3.5 w-3.5 text-white" />
-          )}
-          <span>{isMuted ? 'Voice OFF' : 'Voice ON'}</span>
-        </button>
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {!isOnline ? 'Offline Mode' : isSarvamReady ? 'Sarvam AI' : 'Built-in Engine'}
+          </span>
+        </span>
+
+        <div className="relative inline-flex items-center">
+          <select
+            aria-label="Select spoken language"
+            value={language}
+            onChange={(e) => onLanguageChange(e.target.value as SpeechLocaleChoice)}
+            className="min-h-[32px] appearance-none rounded-full border border-slate-200/90 bg-white/85 px-3 py-1 text-[12px] font-semibold text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800/85 dark:text-slate-200"
+          >
+            {LOCALE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.value === 'auto' ? `${detectedShortLabel} · Auto` : opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      {/* Scrollable Chat Thread */}
-      <div className="thin-scroll flex-1 overflow-y-auto px-4 py-4 space-y-4">
-        {chronologicalFeed.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-center px-2 py-6">
-            <div className="mb-3.5 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/90 bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-[0_14px_34px_-6px_rgba(79,70,229,0.52),inset_0_1px_0_rgba(255,255,255,0.55)]">
-              <Sparkles className="h-6 w-6" />
-            </div>
-            <h3 className="bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-800 dark:from-white dark:via-indigo-200 dark:to-sky-300 bg-clip-text text-lg font-extrabold tracking-tight text-transparent">
-              What quote are we building today?
-            </h3>
-            <p className="mt-1.5 text-xs text-slate-600 leading-relaxed max-w-md">
-              Ask in English, தமிழ், or हिन्दी — I&apos;ll extract items, calculate GST, guard your margin, and prep WhatsApp.
-            </p>
+      {/* Central Voice Glass Card */}
+      <div className="glass-panel rounded-[26px] px-5 py-5 sm:px-6 sm:py-6 flex flex-col items-center text-center gap-3.5">
+        <div className="space-y-1">
+          <h2 className="text-[20px] sm:text-[22px] font-bold tracking-[-0.02em] text-slate-900 dark:text-white">
+            What are we quoting today?
+          </h2>
+          <p className="text-[13px] text-slate-500 dark:text-slate-400">
+            Speak naturally in your language.
+          </p>
+        </div>
 
-            {showFirstRunHint && (
-              <div className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-indigo-200/90 bg-gradient-to-r from-blue-50/90 to-indigo-50/90 px-3.5 py-1 text-[11px] font-medium text-indigo-900 shadow-sm">
-                <span>
-                  Try: &ldquo;Quote for Surya: 1 3kW solar rooftop&rdquo;
-                </span>
-                <button
-                  type="button"
-                  aria-label="Dismiss hint"
-                  onClick={() => setShowFirstRunHint(false)}
-                  className="rounded-full px-1 font-bold text-indigo-700 hover:bg-indigo-100"
-                >
-                  ✕
-                </button>
-              </div>
+        {/* Example Quote Bubble */}
+        <button
+          type="button"
+          onClick={() => {
+            const clean = examplePromptByLang[activeChipLang].replace(/[“”]/g, '');
+            setDraft(clean);
+          }}
+          className="w-full rounded-2xl bg-indigo-50/90 px-4 py-3 text-[13px] font-medium leading-relaxed text-indigo-800 transition hover:bg-indigo-100/90 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
+        >
+          {examplePromptByLang[activeChipLang]}
+        </button>
+
+        {/* Prominent 80px Centered Microphone Button */}
+        <div className="flex flex-col items-center gap-2 pt-1">
+          <button
+            type="button"
+            aria-label={stage === 'listening' ? 'Stop recording' : 'Start microphone'}
+            onClick={stage === 'listening' ? handleStopMic : handleStartMic}
+            disabled={stage === 'processing_audio' || isAnalyzing}
+            className={`flex h-20 w-20 items-center justify-center rounded-full border-2 transition-all active:scale-95 disabled:opacity-50 ${
+              stage === 'listening'
+                ? 'border-rose-300 bg-rose-600 text-white shadow-[0_0_0_10px_rgba(225,29,72,0.16)] animate-pulse'
+                : 'border-indigo-300/80 bg-gradient-to-br from-[#5B4CE6] to-[#4338CA] text-white shadow-[0_14px_32px_-8px_rgba(79,70,229,0.55)] hover:brightness-110'
+            }`}
+          >
+            {stage === 'listening' ? (
+              <MicOff className="h-8 w-8" />
+            ) : (
+              <Mic className="h-8 w-8" />
             )}
+          </button>
 
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-2xl">
-              {QUICK_TRY_CHIPS[activeChipLang].map((phrase) => (
-                <button
-                  key={phrase}
-                  type="button"
-                  disabled={isAnalyzing}
-                  onClick={() => handleQuickPrompt(phrase)}
-                  className="neu-btn rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:text-indigo-700 disabled:opacity-50"
-                >
-                  {phrase}
-                </button>
-              ))}
+          <div className="space-y-0.5">
+            <div className="text-[14px] font-bold text-slate-900 dark:text-white tabular-nums">
+              {stageLabel[stage]}
+            </div>
+            <div className="text-[12px] text-slate-500 dark:text-slate-400">
+              {isSpeaking ? 'Speaking response…' : 'தமிழ் / हिन्दी / English'}
             </div>
           </div>
-        ) : (
-          <div className="space-y-4">
-            {chronologicalFeed.map((item) => (
-              <div key={item.id} className="space-y-2.5">
-                {/* User Message Bubble (Right) */}
-                <div className="flex justify-end">
-                  <div className="max-w-[88%] rounded-2xl rounded-br-sm border border-indigo-300/45 bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 px-3.5 py-2.5 text-xs text-white shadow-[0_10px_24px_-6px_rgba(79,70,229,0.48),inset_0_1px_0_rgba(255,255,255,0.34)]">
-                    <p className="leading-relaxed whitespace-pre-wrap">{item.spokenText}</p>
-                    <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-indigo-100/95 tabular-nums">
-                      <span>{LANG_LABEL[item.detectedLanguage]}</span>
-                      <span>·</span>
-                      <span>
+
+          {stage === 'listening' && (
+            <div className="flex h-5 w-48 items-end gap-1 pt-1" aria-hidden="true">
+              {EQUALIZER_WEIGHTS.map((weight, idx) => {
+                const heightPct = Math.max(18, Math.min(100, Math.round(volumePct * weight + 14)));
+                return (
+                  <span
+                    key={idx}
+                    className="flex-1 rounded-full bg-indigo-600 transition-all duration-75"
+                    style={{ height: `${heightPct}%` }}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Compact Mode & Voice Reply Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setInputMode((m) => (m === 'offline' ? 'sarvam' : 'offline'))}
+            aria-pressed={inputMode === 'offline'}
+            className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition ${
+              inputMode === 'offline'
+                ? 'border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-slate-900'
+                : 'border-slate-200/90 bg-slate-100/90 text-slate-700 hover:bg-slate-200/80 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+            }`}
+          >
+            <WifiOff className="h-3.5 w-3.5" />
+            <span>Offline Mic</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-pressed={!isMuted}
+            className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition ${
+              !isMuted
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200'
+                : 'border-slate-200/90 bg-slate-100/90 text-slate-700 hover:bg-slate-200/80 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+            }`}
+          >
+            {isMuted ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+            <span>Voice reply</span>
+          </button>
+
+          {isSpeaking && onStopSpeaking && (
+            <button
+              type="button"
+              onClick={onStopSpeaking}
+              className="min-h-[36px] inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] font-bold text-rose-700"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              Stop
+            </button>
+          )}
+        </div>
+
+        {inputMode === 'offline' && (
+          <div className="w-full rounded-xl border border-amber-200/90 bg-amber-50/90 px-3 py-2 text-left text-xs text-amber-950 space-y-1">
+            <p className="font-semibold">
+              {onDeviceSupported
+                ? 'On-device local speech pack detected. Cloud Sarvam 105B & Bulbul TTS require internet.'
+                : 'On-device offline transcription is unsupported on this browser/device. Type your quotation below, or record temporary audio to retry when online.'}
+            </p>
+            {pendingOfflineBlob && isOnline && (
+              <button
+                type="button"
+                onClick={() => transcribeAudioBlob(pendingOfflineBlob)}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry transcription
+              </button>
+            )}
+          </div>
+        )}
+
+        {safariBlockedAudioUrl && onPlayBlockedAudio && (
+          <button
+            type="button"
+            onClick={onPlayBlockedAudio}
+            className="min-h-[44px] w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+          >
+            Tap to play voice response (Safari autoplay blocked)
+          </button>
+        )}
+
+        {micNotice && (
+          <div className="w-full rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-left text-xs text-amber-900">
+            {micNotice}
+          </div>
+        )}
+      </div>
+
+      {/* Single-Line Typed Command Bar above Floating Bottom Nav */}
+      <form
+        onSubmit={handleRunManual}
+        className="glass-panel flex items-center gap-2 rounded-[22px] pl-4 pr-2 py-2"
+      >
+        <input
+          ref={textareaRef as unknown as React.RefObject<HTMLInputElement>}
+          type="text"
+          aria-label="Spoken or typed quote command"
+          value={draft}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDraft(val);
+            if (val.trim() && onDetectedLanguageChange) {
+              onDetectedLanguageChange(detectSpokenLanguage(val));
+            }
+          }}
+          placeholder="Or type your command..."
+          className="min-h-[38px] flex-1 bg-transparent text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-slate-500"
+        />
+        {draft.trim() && (
+          <button
+            type="button"
+            aria-label="Clear command"
+            onClick={() => {
+              setDraft('');
+              setStage('idle');
+            }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <button
+          type="submit"
+          aria-label={isAnalyzing ? 'Understanding command' : 'Send command'}
+          disabled={isAnalyzing || !draft.trim()}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white shadow-sm transition hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-600"
+        >
+          <ArrowUp className="h-4 w-4" />
+        </button>
+      </form>
+
+      {/* Assistant Log (only prominent when there are messages, plus collapsible Try-Saying / Demo Scenarios) */}
+      {(feed.length > 0 || showFirstRunHint) && (
+        <div className="glass-panel rounded-2xl p-3.5 space-y-2.5">
+          {feed.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-900 dark:text-white">Assistant Log</span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Audio never stored permanently
+                </span>
+              </div>
+              <div className="glass-sub thin-scroll space-y-2 overflow-y-auto rounded-xl p-2.5 max-h-[220px]">
+                {feed.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-lg border border-white/85 bg-white/85 p-2.5 text-xs space-y-1.5 dark:border-slate-700 dark:bg-slate-900/75"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-medium">
+                        {item.engine === 'sarvam'
+                          ? `Sarvam (${item.model ?? 'sarvam-105b'})`
+                          : 'Built-in Fallback'}{' '}
+                        · {LANG_LABEL[item.detectedLanguage]}
+                      </span>
+                      <span className="tabular-nums">
                         {new Date(item.timestamp).toLocaleTimeString('en-IN', {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
                       </span>
                     </div>
-                  </div>
-                </div>
-
-                {/* Assistant Message Row (Left) */}
-                <div className="flex items-start gap-2.5">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-indigo-200/80 bg-gradient-to-br from-blue-500/15 to-violet-500/15 text-indigo-600 shadow-sm">
-                    <Sparkles className="h-3 w-3" />
-                  </span>
-                  <div className="glass-sub max-w-[88%] rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs text-slate-800 space-y-2">
-                    <p className="leading-relaxed text-slate-900 font-medium">{item.replyText}</p>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <span className="text-[10px] font-medium text-slate-500">
-                        {item.engine === 'gemini' ? 'Gemini' : 'Built-in'} ·{' '}
-                        {LANG_LABEL[item.detectedLanguage]}
-                      </span>
+                    <p className="text-slate-900 dark:text-slate-100 leading-snug">
+                      &ldquo;{item.spokenText}&rdquo;
+                    </p>
+                    <div className="flex items-start justify-between gap-2 rounded-md bg-indigo-50/85 px-2 py-1 font-medium text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200">
+                      <span>{item.replyText}</span>
                       {onReadAloud && (
                         <button
                           type="button"
-                          onClick={() => onReadAloud(item.replyText, item.detectedLanguage)}
-                          title="Read Aloud"
-                          className="neu-btn inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-semibold text-blue-700"
+                          onClick={() =>
+                            onReadAloud(item.replyText, item.detectedLanguage, item.detectedBcp47)
+                          }
+                          className="shrink-0 inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:bg-slate-800 dark:text-indigo-200"
                         >
                           <Volume2 className="h-3 w-3" />
-                          Read Aloud
+                          Replay
                         </button>
                       )}
                     </div>
-
                     {item.notUnderstood && (
-                      <div className="flex flex-wrap gap-1 border-t border-white/70 pt-2">
+                      <div className="flex flex-wrap gap-1 pt-1">
                         {QUICK_TRY_CHIPS[
                           item.detectedLanguage === 'ta'
                             ? 'ta'
                             : item.detectedLanguage === 'hi'
-                            ? 'hi'
-                            : 'en'
+                              ? 'hi'
+                              : 'en'
                         ].map((ex) => (
                           <button
                             key={ex}
                             type="button"
-                            onClick={() => handleQuickPrompt(ex)}
-                            className="rounded-full border border-amber-200 bg-amber-50/90 px-2 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-100"
+                            onClick={() => {
+                              setDraft(ex);
+                              onRunTranscript(ex);
+                            }}
+                            className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-100"
                           >
                             {ex}
                           </button>
@@ -682,240 +761,57 @@ export default function CallTranscriptPanel({
                       </div>
                     )}
                   </div>
-                </div>
+                ))}
               </div>
-            ))}
-
-            {/* Live Thinking / Transcribing Bubble */}
-            {(isAnalyzing || isTranscribing) && (
-              <div className="flex items-start gap-2.5">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/90 bg-white/80 text-blue-600 shadow-sm">
-                  <Sparkles className="h-3 w-3 animate-pulse" />
-                </span>
-                <div className="glass-sub inline-flex items-center gap-2 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs font-medium text-slate-700">
-                  <span>{isTranscribing ? 'Transcribing audio…' : 'Updating quote & margin…'}</span>
-                  <span className="inline-flex gap-1" aria-hidden="true">
-                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-bounce [animation-delay:-0.2s]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-bounce [animation-delay:-0.1s]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-bounce" />
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        <div ref={chatBottomRef} />
-      </div>
-
-      {/* Bottom Floating ChatGPT-style Composer */}
-      <div className="border-t border-white/75 bg-white/30 px-3.5 py-3 space-y-2 shrink-0 backdrop-blur-md">
-        {chronologicalFeed.length > 0 && quoteLineCount > 0 && onContinueToQuote && (
-          <div className="glass-sub flex flex-wrap items-center justify-between gap-2 rounded-xl border-indigo-200/80 px-3 py-2">
-            <div className="text-xs font-semibold text-slate-800">
-              Quote generated:{' '}
-              <span className="font-bold text-indigo-700 tabular-nums">
-                {quoteLineCount} {quoteLineCount === 1 ? 'item' : 'items'}
-                {quoteTotalFormatted ? ` · ${quoteTotalFormatted}` : ''}
-              </span>
             </div>
-            <button
-              type="button"
-              onClick={onContinueToQuote}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_6px_16px_-3px_rgba(79,70,229,0.42)] transition hover:brightness-110 active:scale-[0.98]"
-            >
-              <span>Review Line Items</span>
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+          )}
 
-        {isRecording && (
-          <div className="rounded-xl border border-rose-200/90 bg-gradient-to-r from-rose-50/90 via-indigo-50/80 to-blue-50/85 backdrop-blur-md px-3 py-2">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-rose-900">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />
-                Listening… speak naturally
-              </span>
-              <span className="tabular-nums">{volumePct}%</span>
-            </div>
-            <div className="mt-1.5 flex h-5 items-end gap-1" aria-hidden="true">
-              {EQUALIZER_WEIGHTS.map((weight, idx) => {
-                const heightPct = Math.max(18, Math.min(100, Math.round(volumePct * weight + 14)));
-                return (
-                  <span
-                    key={idx}
-                    className="flex-1 rounded-full bg-gradient-to-t from-blue-600 via-indigo-500 to-rose-500 transition-all duration-75"
-                    style={{ height: `${heightPct}%` }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {inputMode === 'wispr' && !isRecording && (
-          <div className="rounded-xl border border-blue-200/80 bg-blue-50/75 px-3 py-1.5 text-[11px] font-medium text-blue-900">
-            Dictate directly with Wispr Flow, then press Enter
-          </div>
-        )}
-
-        {micNotice && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-1.5 text-[11px] font-medium text-amber-900">
-            {micNotice}
-          </div>
-        )}
-
-        {/* Follow-up Suggestion Chips when chat is active */}
-        {chronologicalFeed.length > 0 && (
-          <div className="thin-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {QUICK_TRY_CHIPS[activeChipLang].map((phrase) => (
-              <button
-                key={phrase}
-                type="button"
-                disabled={isAnalyzing}
-                onClick={() => handleQuickPrompt(phrase)}
-                className="neu-btn shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-50"
-              >
-                {phrase}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <form
-          onSubmit={handleRunManual}
-          className="neu-input rounded-2xl p-2 focus-within:bg-white/95 dark:focus-within:bg-slate-900/95 focus-within:border-indigo-500 focus-within:shadow-[inset_1px_1px_3px_rgba(15,23,42,0.05),0_0_0_3px_rgba(99,102,241,0.18)]"
-        >
-          <textarea
-            ref={textareaRef}
-            rows={2}
-            aria-label="Spoken or typed quote command"
-            value={interimText ? `${draft} ${interimText}`.trim() : draft}
-            onChange={(e) => {
-              const val = e.target.value;
-              finalBufferRef.current = val;
-              setInterimText('');
-              setDraft(val);
-              if (val.trim() && onDetectedLanguageChange) {
-                onDetectedLanguageChange(detectSpokenLanguage(val));
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                submitDraft();
-              }
-            }}
-            placeholder={
-              inputMode === 'wispr'
-                ? 'Dictate directly with Wispr Flow, then press Enter…'
-                : 'Message BolQuote AI in English, தமிழ், or हिन्दी…'
-            }
-            className="w-full resize-none bg-transparent px-2 py-1 text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none"
-          />
-
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 pt-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div
-                role="group"
-                aria-label="Voice input mode"
-                className="neu-track inline-flex rounded-lg p-0.5 text-[10px] font-bold"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleSwitchInputMode('sarvam')}
-                  className={`rounded-md px-2 py-1 transition ${
-                    inputMode === 'sarvam'
-                      ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-indigo-700'
-                  }`}
-                >
-                  Sarvam Mic
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchInputMode('wispr')}
-                  className={`rounded-md px-2 py-1 transition ${
-                    inputMode === 'wispr'
-                      ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-indigo-700'
-                  }`}
-                >
-                  Wispr Flow
-                </button>
-              </div>
-
-              <div className="neu-track inline-flex rounded-lg p-0.5">
-                {LOCALE_OPTIONS.map((opt) => (
+          {/* Quick Try & Demo Scenarios */}
+          <details className="text-xs">
+            <summary className="cursor-pointer inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+              Try saying &amp; Demo Scenarios (EN / தமிழ் / हिन्दी)
+            </summary>
+            <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_TRY_CHIPS[activeChipLang].map((phrase) => (
                   <button
-                    key={opt.value}
+                    key={phrase}
                     type="button"
-                    onClick={() => onLanguageChange(opt.value)}
-                    title={opt.title}
-                    className={`rounded-md px-1.5 py-1 text-[10px] font-semibold transition ${
-                      language === opt.value
-                        ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-indigo-700'
-                    }`}
+                    disabled={isAnalyzing}
+                    onClick={() => {
+                      setDraft(phrase);
+                      onRunTranscript(phrase);
+                    }}
+                    className="rounded-full border border-slate-200 bg-white/80 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    {opt.label}
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {TRY_SAYING_CHIPS.map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      setDraft(chip.text);
+                      onRunTranscript(chip.text);
+                    }}
+                    disabled={isAnalyzing}
+                    className="glass-sub rounded-xl p-2 text-left text-xs hover:border-indigo-300"
+                  >
+                    <span className="font-bold text-indigo-700 dark:text-indigo-300 mr-1.5">
+                      [{chip.langBadge}]
+                    </span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{chip.trade}</span>
                   </button>
                 ))}
               </div>
             </div>
-
-            <div className="flex items-center gap-1.5">
-              {hasText && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    finalBufferRef.current = '';
-                    setInterimText('');
-                    setDraft('');
-                  }}
-                  title="Clear message"
-                  aria-label="Clear message"
-                  className="neu-btn inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-600"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-              )}
-
-              {inputMode === 'sarvam' &&
-                (!isRecording ? (
-                  <button
-                    type="button"
-                    onClick={handleStartMic}
-                    disabled={isAnalyzing || isTranscribing}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-rose-300/90 bg-gradient-to-b from-red-500/20 to-rose-500/15 px-3 text-xs font-semibold text-red-700 shadow-[0_6px_16px_rgba(225,29,72,0.18),inset_0_1px_0_rgba(255,255,255,0.75)] backdrop-blur-md transition hover:from-red-500/30 hover:to-rose-500/25 hover:border-rose-400 active:scale-[0.98] disabled:opacity-50"
-                  >
-                    <Mic className="h-3.5 w-3.5 text-red-600" />
-                    <span>{isTranscribing ? 'Transcribing…' : 'Start Mic'}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleStopAndRun}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-red-400/70 bg-gradient-to-r from-red-600 to-rose-600 px-3 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(225,29,72,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-md transition hover:brightness-110 active:scale-[0.98]"
-                  >
-                    <MicOff className="h-3.5 w-3.5" />
-                    <span>Stop &amp; Transcribe</span>
-                  </button>
-                ))}
-
-              <button
-                type="submit"
-                aria-label="Run Quote"
-                title="Send (Enter)"
-                disabled={isAnalyzing || !hasText}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_rgba(79,70,229,0.38),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:brightness-110 active:scale-[0.96] disabled:opacity-35"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
+          </details>
+        </div>
+      )}
     </section>
   );
 }

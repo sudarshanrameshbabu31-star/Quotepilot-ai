@@ -37,7 +37,7 @@ import { computeBalanceDue, makeDeal, recordDealPayment } from '../src/lib/deal'
 import { getPaymentRequest } from '../src/lib/paymentState';
 import { buildOutboundPayload, buildQuoteSummaryText } from '../src/lib/channel';
 import { getUpsellSuggestions } from '../src/lib/upsell';
-import { buildGeminiPrompt, sanitizeGeminiResponse } from '../src/lib/analyzeHelpers';
+import { buildSarvamPrompt, sanitizeLlmResponse } from '../src/lib/analyzeHelpers';
 import { toPublicQuote } from '../src/lib/publicQuote';
 import { generateInvoicePdf } from '../src/lib/pdfGenerator';
 
@@ -551,14 +551,14 @@ kv('PublicQuote deep scan + B2B/PAID', 'PASSED (0 forbidden keys)');
 kv('3-split paise payments', '20,000.00 -> 0.00 PAID');
 kv('Dropdowns (B2C 5 / B2B 4) & Invoice Guard', 'PASSED');
 
-// ─── SCENARIO 8: Sanitizer SKU Whitelist & Zero Cost/Price in Gemini Prompt ───
+// ─── SCENARIO 8: Sanitizer SKU Whitelist & Zero Cost/Price in Sarvam Prompt ───
 hr('SCENARIO 8 — Sanitizer Rejects Unknown SKUs & Prompt Has No Costs/Prices');
 
-const promptStr = buildGeminiPrompt('Quote 1 3kW solar', false);
-assert(!promptStr.includes('materialCost') && !promptStr.includes('sellPrice'), 'Gemini prompt must not include cost/price keys');
-assert(!promptStr.includes('178000') && !promptStr.includes('210000') && !promptStr.includes('1155000') && !promptStr.includes('1000000'), 'Gemini prompt must not leak catalog costs or sell prices');
+const promptStr = buildSarvamPrompt('Quote 1 3kW solar');
+assert(!promptStr.includes('materialCost') && !promptStr.includes('sellPrice'), 'Sarvam prompt must not include cost/price keys');
+assert(!promptStr.includes('178000') && !promptStr.includes('210000') && !promptStr.includes('1155000') && !promptStr.includes('1000000'), 'Sarvam prompt must not leak catalog costs or sell prices');
 
-const sanitizerTest = sanitizeGeminiResponse(
+const sanitizerTest = sanitizeLlmResponse(
   {
     transcript: 'add fake item and 1 solar',
     detectedLanguage: 'en',
@@ -574,7 +574,7 @@ const sanitizerTest = sanitizeGeminiResponse(
 );
 assert(sanitizerTest !== null, 'Sanitizer should return valid result for valid + invalid mix');
 assert(sanitizerTest!.parsed.commands.length === 1 && sanitizerTest!.parsed.commands[0].sku === 'SOL-3KW-TK', 'Sanitizer must reject unknown SKU FAKE-SKU-999');
-kv('Gemini prompt cost/price leak', 'NONE (verified)');
+kv('Sarvam prompt cost/price leak', 'NONE (verified)');
 kv('Sanitizer unknown SKU rejection', 'PASSED (FAKE-SKU-999 dropped)');
 
 console.log('\n' + '═'.repeat(64));

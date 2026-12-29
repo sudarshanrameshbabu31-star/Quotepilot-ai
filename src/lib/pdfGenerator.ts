@@ -193,13 +193,13 @@ function buildPdfDoc(params: {
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `  Turnkey split: 70% goods Rs.${line.solarSplit.goodsTaxable.toFixed(
+        `  Eligible Renewable Split (verify applicability with CA): 70% goods Rs.${line.solarSplit.goodsTaxable.toFixed(
           2
         )} @5% (Rs.${line.solarSplit.goodsGst5.toFixed(
           2
         )}) + 30% service Rs.${line.solarSplit.serviceTaxable.toFixed(
           2
-        )} @18% (Rs.${line.solarSplit.serviceGst18.toFixed(2)})`,
+        )} @18% (Rs.${line.solarSplit.serviceGst18.toFixed(2)}) = 8.9% eff.`,
         46,
         y
       );
@@ -279,7 +279,7 @@ function buildPdfDoc(params: {
     doc.text('Variation Total:', totalsX, y);
     doc.text(
       (invoiceExtras.variationTotal >= 0 ? '+' : '') +
-        pdfCurrency(invoiceExtras.variationTotal),
+      pdfCurrency(invoiceExtras.variationTotal),
       valX,
       y,
       { align: 'right' }
@@ -380,8 +380,8 @@ function buildPdfDoc(params: {
     invoiceExtras
       ? 'TAX INVOICE (demo data) — real GST invoices require a licensed accounting system.'
       : isB2B
-      ? 'ESTIMATE - NOT A TAX INVOICE. Commercial BOQ only.'
-      : 'This document is a commercial quotation only and is NOT a GST tax invoice.',
+        ? 'ESTIMATE - NOT A TAX INVOICE. Commercial BOQ only.'
+        : 'This document is a commercial quotation only and is NOT a GST tax invoice.',
     40,
     footerY + 11
   );

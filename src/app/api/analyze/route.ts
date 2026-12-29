@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  buildGeminiPrompt,
+  buildSarvamPrompt,
   checkEnvKeyRateLimit,
-  GEMINI_RESPONSE_SCHEMA,
-  sanitizeGeminiResponse,
+  SARVAM_COMMAND_JSON_SCHEMA,
+  sanitizeLlmResponse,
 } from '@/lib/analyzeHelpers';
 import {
   AnalyzeContext,
@@ -15,51 +15,142 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_TIMEOUT_MS = 12000;
+const SARVAM_CHAT_URL = 'https://api.sarvam.ai/v2/chat/completions';
+const DEFAULT_SARVAM_LLM_MODEL = 'sarvam-105b';
+const LLM_TIMEOUT_MS = 20000;
+const MAX_TRANSCRIPT_CHARS = 2500;
 
 interface AnalyzeRequestBody {
   transcript?: string;
-  audioBase64?: string;
-  mimeType?: string;
   context?: AnalyzeContext;
 }
 
+async function callSarvamChat(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  useJsonSchema: boolean;
+}): Promise<{ ok: boolean; status: number; content?: string; reason?: string }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(SARVAM_CHAT_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-subscription-key': params.apiKey,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: params.model,
+        temperature: 0.1,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are BolQuote AI intent and entity extractor. Output ONLY valid JSON matching the requested schema. Never compute prices, GST, discounts, or totals.',
+          },
+          {
+            role: 'user',
+            content: params.prompt,
+          },
+        ],
+        response_format: params.useJsonSchema
+          ? {
+              type: 'json_schema',
+              json_schema: {
+                name: 'bolquote_command_parse',
+                schema: SARVAM_COMMAND_JSON_SCHEMA,
+              },
+            }
+          : { type: 'json_object' },
+      }),
+    });
+
+    clearTimeout(timeoutId);
+
+    if (!response.ok) {
+      return { ok: false, status: response.status, reason: `sarvam_llm_http_${response.status}` };
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{
+        message?: { content?: string };
+      }>;
+    };
+    const content = data?.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      return { ok: false, status: 500, reason: 'sarvam_llm_empty_response' };
+    }
+    return { ok: true, status: 200, content };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      status: isTimeout ? 504 : 502,
+      reason: isTimeout ? 'sarvam_llm_timeout' : 'sarvam_llm_request_failed',
+    };
+  }
+}
+
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const model = process.env.SARVAM_LLM_MODEL?.trim() || DEFAULT_SARVAM_LLM_MODEL;
+
   let body: AnalyzeRequestBody = {};
   try {
     body = (await req.json()) as AnalyzeRequestBody;
   } catch {
     return NextResponse.json(
       {
-        parsed: { commands: [], detectedLanguage: 'en', confidence: 0.4 },
+        parsed: { commands: [], detectedLanguage: 'en', detected_language: 'en-IN', confidence: 0.4 },
         transcript: '',
         engine: 'fallback',
+        model: 'deterministic-fallback',
         reason: 'invalid_json_body',
       },
       { status: 200 }
     );
   }
 
-  const transcript = typeof body.transcript === 'string' ? body.transcript : '';
-  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
-  const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'audio/webm';
-  const hasAudio = audioBase64.length > 0;
+  const rawTranscript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
+  if (!rawTranscript) {
+    return NextResponse.json(
+      {
+        parsed: { commands: [], detectedLanguage: 'en', detected_language: 'en-IN', confidence: 0.4 },
+        transcript: '',
+        engine: 'fallback',
+        model: 'deterministic-fallback',
+        reason: 'empty_transcript',
+      },
+      { status: 200 }
+    );
+  }
 
+  const transcript = rawTranscript.slice(0, MAX_TRANSCRIPT_CHARS);
   const fallbackParsed = parseCommandsWithFallback(transcript, body.context);
   fallbackParsed.detectedLanguage = detectSpokenLanguage(transcript);
 
-  const headerKey = req.headers.get('x-gemini-api-key')?.trim() || '';
-  const envKey = process.env.GEMINI_API_KEY?.trim() || '';
+  const headerKey = req.headers.get('x-sarvam-api-key')?.trim() || '';
+  const envKey = process.env.SARVAM_API_KEY?.trim() || '';
   const apiKey = headerKey || envKey;
 
   if (!apiKey) {
+    console.info('[api/analyze]', {
+      model: 'deterministic-fallback',
+      engine: 'fallback',
+      latencyMs: Date.now() - startedAt,
+      reason: 'missing_sarvam_key',
+    });
     return NextResponse.json(
       {
         parsed: fallbackParsed,
         transcript,
         engine: 'fallback',
-        reason: hasAudio ? 'missing_api_key_audio' : 'missing_api_key',
+        model: 'deterministic-fallback',
+        reason: 'missing_sarvam_key',
       },
       { status: 200 }
     );
@@ -71,11 +162,18 @@ export async function POST(req: NextRequest) {
       req.headers.get('x-real-ip')?.trim() ||
       'unknown';
     if (!checkEnvKeyRateLimit(clientIp)) {
+      console.info('[api/analyze]', {
+        model: 'deterministic-fallback',
+        engine: 'fallback',
+        latencyMs: Date.now() - startedAt,
+        reason: 'rate_limited_fallback',
+      });
       return NextResponse.json(
         {
           parsed: fallbackParsed,
           transcript,
           engine: 'fallback',
+          model: 'deterministic-fallback',
           reason: 'rate_limited_fallback',
         },
         { status: 200 }
@@ -83,134 +181,130 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent`;
+  const prompt = buildSarvamPrompt(transcript, body.context);
+  let llmResult = await callSarvamChat({
+    apiKey,
+    model,
+    prompt,
+    useJsonSchema: true,
+  });
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-
-  const parts: Array<Record<string, unknown>> = [
-    { text: buildGeminiPrompt(transcript || undefined, hasAudio, body.context) },
-  ];
-  if (hasAudio) {
-    parts.push({
-      inlineData: {
-        mimeType,
-        data: audioBase64,
-      },
+  if (!llmResult.ok && llmResult.status === 400) {
+    llmResult = await callSarvamChat({
+      apiKey,
+      model,
+      prompt,
+      useJsonSchema: false,
     });
   }
 
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_RESPONSE_SCHEMA,
-        },
-      }),
+  if (!llmResult.ok || !llmResult.content) {
+    console.info('[api/analyze]', {
+      model,
+      engine: 'fallback',
+      latencyMs: Date.now() - startedAt,
+      reason: llmResult.reason ?? 'sarvam_llm_failed',
     });
+    return NextResponse.json(
+      {
+        parsed: fallbackParsed,
+        transcript,
+        engine: 'fallback',
+        model: 'deterministic-fallback',
+        reason: llmResult.reason ?? 'sarvam_llm_failed',
+      },
+      { status: 200 }
+    );
+  }
 
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      return NextResponse.json(
-        {
-          parsed: fallbackParsed,
-          transcript,
-          engine: 'fallback',
-          reason: `gemini_http_${response.status}`,
-        },
-        { status: 200 }
-      );
-    }
-
-    const data = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      return NextResponse.json(
-        {
-          parsed: fallbackParsed,
-          transcript,
-          engine: 'fallback',
-          reason: 'gemini_empty_response',
-        },
-        { status: 200 }
-      );
-    }
-
-    const cleaned = rawText
+  try {
+    const cleaned = llmResult.content
       .replace(/^```json\s*/i, '')
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
 
-    const sanitized = sanitizeGeminiResponse(
+    const sanitized = sanitizeLlmResponse(
       JSON.parse(cleaned),
       fallbackParsed,
       transcript
     );
+
     if (!sanitized) {
+      console.info('[api/analyze]', {
+        model,
+        engine: 'fallback',
+        latencyMs: Date.now() - startedAt,
+        reason: 'sarvam_llm_invalid_schema',
+      });
       return NextResponse.json(
         {
           parsed: fallbackParsed,
           transcript,
           engine: 'fallback',
-          reason: 'gemini_invalid_schema',
+          model: 'deterministic-fallback',
+          reason: 'sarvam_llm_invalid_schema',
         },
         { status: 200 }
       );
     }
 
-    // If audio returned a transcript and Gemini missed some rules, also merge fallback if commands empty
     if (sanitized.parsed.commands.length === 0 && sanitized.transcript) {
       const reParsed = parseCommandsWithFallback(sanitized.transcript, body.context);
       if (reParsed.commands.length > 0) {
+        console.info('[api/analyze]', {
+          model,
+          engine: 'sarvam',
+          latencyMs: Date.now() - startedAt,
+          reason: 'merged_fallback_commands',
+        });
         return NextResponse.json(
           {
             parsed: {
               ...reParsed,
-              detectedLanguage: sanitized.parsed.detectedLanguage || reParsed.detectedLanguage,
+              detected_language:
+                sanitized.parsed.detected_language ?? reParsed.detected_language,
+              confirmation_text: sanitized.parsed.confirmation_text,
             },
             transcript: sanitized.transcript,
-            engine: 'gemini',
+            engine: 'sarvam',
+            model,
           },
           { status: 200 }
         );
       }
     }
 
+    console.info('[api/analyze]', {
+      model,
+      engine: 'sarvam',
+      latencyMs: Date.now() - startedAt,
+      commandCount: sanitized.parsed.commands.length,
+    });
+
     return NextResponse.json(
       {
         parsed: sanitized.parsed,
         transcript: sanitized.transcript,
-        engine: 'gemini',
+        engine: 'sarvam',
+        model,
       },
       { status: 200 }
     );
-  } catch (err) {
-    clearTimeout(timeoutId);
-    const isTimeout = err instanceof Error && err.name === 'AbortError';
+  } catch {
+    console.info('[api/analyze]', {
+      model,
+      engine: 'fallback',
+      latencyMs: Date.now() - startedAt,
+      reason: 'sarvam_llm_json_parse_error',
+    });
     return NextResponse.json(
       {
         parsed: fallbackParsed,
         transcript,
         engine: 'fallback',
-        reason: isTimeout ? 'timeout' : 'gemini_request_failed',
+        model: 'deterministic-fallback',
+        reason: 'sarvam_llm_json_parse_error',
       },
       { status: 200 }
     );

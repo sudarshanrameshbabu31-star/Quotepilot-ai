@@ -61,10 +61,23 @@ export interface ParsedCommand {
   missingPricePrompt?: string;
 }
 
+export type SarvamLanguageCode =
+  | 'en-IN'
+  | 'ta-IN'
+  | 'hi-IN'
+  | 'te-IN'
+  | 'kn-IN'
+  | 'ml-IN'
+  | 'bn-IN'
+  | 'mr-IN'
+  | 'gu-IN'
+  | 'pa-IN'
+  | 'od-IN';
+
 export interface ParsedSpeechResult {
   commands: ParsedCommand[];
   detectedLanguage: 'en' | 'ta' | 'hi' | 'mixed';
-  detected_language?: 'ta-IN' | 'hi-IN' | 'en-IN';
+  detected_language?: SarvamLanguageCode;
   confirmation_text?: string;
   confidence: number;
 }
@@ -276,12 +289,10 @@ export function evaluateQuote(params: {
   const isIntraState = customerStateCode === seller.stateCode;
 
   const gstRuleBadge = params.customer.gstin
-    ? `Customer GSTIN ${customerStateCode}... -> ${
-        isIntraState ? 'CGST + SGST' : 'IGST'
-      }`
-    : `Customer state ${customerStateCode} (${params.customer.state}) -> ${
-        isIntraState ? 'CGST + SGST' : 'IGST'
-      }`;
+    ? `Customer GSTIN ${customerStateCode}... -> ${isIntraState ? 'CGST + SGST' : 'IGST'
+    }`
+    : `Customer state ${customerStateCode} (${params.customer.state}) -> ${isIntraState ? 'CGST + SGST' : 'IGST'
+    }`;
 
   const extraExpenses = round2(Math.max(0, params.extraExpenses ?? 0));
 
@@ -357,10 +368,10 @@ export function evaluateQuote(params: {
 
     const lineCost = costCounted
       ? round2(
-          (input.materialCost ?? 0) * qty +
-            Math.max(0, input.labourCost) * qty +
-            Math.max(0, input.otherCost)
-        )
+        (input.materialCost ?? 0) * qty +
+        Math.max(0, input.labourCost) * qty +
+        Math.max(0, input.otherCost)
+      )
       : 0;
 
     if (costCounted) {
@@ -584,27 +595,24 @@ export function evaluateQuote(params: {
     const minStr = `${minMarginFloorPct.toFixed(1)}%`;
     const message =
       advLight === 'RED'
-        ? `At ${formatINR(params.advisoryOffer.amount, 0)} (${
-            params.advisoryOffer.includesGst ? 'all-in' : '+GST'
-          }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — profit ${formatINR(
-            advProfit,
-            0
-          )} (${advPctStr} on cost, below ${minStr} floor of ${formatINR(
-            weightedFloor,
-            0
-          )}). Counter at ${formatINR(counterOfferPreGst, 0)} + GST (${formatINR(
-            counterOfferWithGst,
-            0
-          )} all-in).`
+        ? `At ${formatINR(params.advisoryOffer.amount, 0)} (${params.advisoryOffer.includesGst ? 'all-in' : '+GST'
+        }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — profit ${formatINR(
+          advProfit,
+          0
+        )} (${advPctStr} on cost, below ${minStr} floor of ${formatINR(
+          weightedFloor,
+          0
+        )}). Counter at ${formatINR(counterOfferPreGst, 0)} + GST (${formatINR(
+          counterOfferWithGst,
+          0
+        )} all-in).`
         : advLight === 'AMBER'
-        ? `At ${formatINR(params.advisoryOffer.amount, 0)} (${
-            params.advisoryOffer.includesGst ? 'all-in' : '+GST'
+          ? `At ${formatINR(params.advisoryOffer.amount, 0)} (${params.advisoryOffer.includesGst ? 'all-in' : '+GST'
           }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — profit ${formatINR(
             advProfit,
             0
           )} (${advPctStr} on cost). Thin margin (AMBER, floor ${minStr}).`
-        : `At ${formatINR(params.advisoryOffer.amount, 0)} (${
-            params.advisoryOffer.includesGst ? 'all-in' : '+GST'
+          : `At ${formatINR(params.advisoryOffer.amount, 0)} (${params.advisoryOffer.includesGst ? 'all-in' : '+GST'
           }), pre-GST value is ${formatINR(netTaxableAdv, 0)} — healthy profit ${formatINR(
             advProfit,
             0

@@ -3,108 +3,127 @@
 import React from 'react';
 import {
   ChevronDown,
+  Cpu,
   KeyRound,
   Menu,
   Moon,
-  ShieldCheck,
-  SquarePen,
+  SlidersHorizontal,
   Sun,
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { QuoteMode } from '@/data/catalog';
+import { QuoteMode, SellerProfile } from '@/data/catalog';
 import Segmented from '@/components/ui/Segmented';
 
 interface TopNavProps {
+  activeSeller: SellerProfile;
   quoteMode: QuoteMode;
   onSwitchQuoteMode: (mode: QuoteMode) => void;
-  sessionApiKey: string;
+  engineMode: 'sarvam' | 'fallback';
+  engineReason: string;
+  sarvamConfigured: boolean;
   sessionSarvamKey: string;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
   menuOpen: boolean;
   onToggleMenu: () => void;
   onCloseMenu: () => void;
+  onOpenMobileSettings: () => void;
   onOpenApiKeys: () => void;
   onUndo: () => void;
   undoCount: number;
   onClearData: () => void;
   menuRef: React.RefObject<HTMLDivElement | null>;
-  historySidebarOpen: boolean;
-  onToggleHistorySidebar: () => void;
-  historyCount: number;
-  historyRecordingEnabled: boolean;
-  onToggleHistoryRecording: () => void;
-  onNewChat: () => void;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
 }
 
 export default function TopNav({
+  activeSeller,
   quoteMode,
   onSwitchQuoteMode,
-  sessionApiKey,
+  engineMode,
+  engineReason,
+  sarvamConfigured,
   sessionSarvamKey,
+  theme,
+  onToggleTheme,
   menuOpen,
   onToggleMenu,
   onCloseMenu,
+  onOpenMobileSettings,
   onOpenApiKeys,
   onUndo,
   undoCount,
   onClearData,
   menuRef,
-  historySidebarOpen,
-  onToggleHistorySidebar,
-  historyCount,
-  historyRecordingEnabled,
-  onToggleHistoryRecording,
-  onNewChat,
-  theme,
-  onToggleTheme,
 }: TopNavProps) {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/85 bg-gradient-to-r from-white/70 via-indigo-50/55 to-sky-50/65 dark:border-white/15 dark:from-slate-900/80 dark:via-indigo-950/70 dark:to-slate-900/80 text-slate-900 backdrop-blur-2xl backdrop-saturate-200 shadow-[0_10px_34px_-6px_rgba(37,99,235,0.14),inset_0_-1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_10px_34px_-6px_rgba(2,6,23,0.65),inset_0_-1px_0_rgba(255,255,255,0.1)]">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-        <div className="flex flex-wrap items-center gap-3">
+    <header className="sticky top-0 z-30 border-b border-white/80 bg-white/75 text-slate-900 backdrop-blur-2xl shadow-[0_4px_24px_rgba(15,23,42,0.06)]">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        {/* Left: Logo + BolQuote AI */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <svg
+            width="32"
+            height="32"
+            viewBox="0 0 28 28"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0"
+          >
+            <rect x="2" y="3" width="20" height="22" rx="3" fill="#1D4ED8" />
+            <rect x="6" y="3" width="16" height="22" rx="2" fill="#2563EB" />
+            <line x1="9" y1="9" x2="18" y2="9" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="9" y1="13.5" x2="18" y2="13.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="9" y1="18" x2="14.5" y2="18" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+            <circle cx="22" cy="21" r="5" fill="#0F172A" />
+            <path d="M20 21l1.4 1.4 2.6-2.8" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg truncate">
+                BolQuote AI
+              </h1>
+              <span className="hidden md:inline-block rounded-lg border border-white/85 bg-white/65 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
+                {activeSeller.name}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 lg:hidden truncate">
+              Voice-first business assistant
+            </p>
+          </div>
+        </div>
+
+        {/* Mobile Right: One Settings/Menu Button */}
+        <button
+          type="button"
+          onClick={onOpenMobileSettings}
+          aria-label="Open settings and menu"
+          className="lg:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-white/85 bg-white/75 px-3 text-xs font-semibold text-slate-800 shadow-sm"
+        >
+          <SlidersHorizontal className="h-5 w-5 text-indigo-600" />
+        </button>
+
+        {/* Desktop Right Controls */}
+        <div className="hidden lg:flex items-center gap-2">
+          <Segmented
+            ariaLabel="Quote mode"
+            value={quoteMode}
+            onChange={onSwitchQuoteMode}
+            options={[
+              { value: 'B2C_FAST', label: 'B2C' },
+              { value: 'B2B_PROJECT', label: 'B2B' },
+            ]}
+          />
+
           <button
             type="button"
-            onClick={onToggleHistorySidebar}
-            aria-expanded={historySidebarOpen}
-            aria-label={historySidebarOpen ? 'Hide chat history' : 'Show chat history'}
-            title={historySidebarOpen ? 'Hide history' : 'Show history'}
-            className={`relative min-h-[44px] w-[44px] sm:min-h-[38px] sm:w-[38px] inline-flex items-center justify-center rounded-xl transition-all duration-200 ${
-              historySidebarOpen
-                ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-[0_6px_18px_-3px_rgba(79,70,229,0.45),inset_0_1px_0_rgba(255,255,255,0.4)]'
-                : 'neu-btn text-slate-800 hover:text-indigo-700'
-            }`}
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-white/85 bg-white/70 px-2.5 text-slate-800 shadow-sm hover:bg-white"
           >
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className={historySidebarOpen ? 'text-white' : 'text-indigo-600'}
-            >
-              <rect x="3" y="4" width="18" height="16" rx="4" />
-              <path d="M9.5 4v16" />
-              <path d="M5.75 9.5h1.5" />
-              <path d="M5.75 13h1.5" />
-              <path d="M13 9.5h4.5" />
-              <path d="M13 13.5h3" />
-            </svg>
-            {historyCount > 0 && (
-              <span
-                className={`absolute -top-1 -right-1 min-w-[16px] h-4 rounded-full px-1 flex items-center justify-center text-[9px] font-bold tabular-nums shadow-sm ${
-                  historySidebarOpen
-                    ? 'bg-white text-indigo-700'
-                    : 'bg-indigo-600 text-white'
-                }`}
-              >
-                {historyCount}
-              </span>
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-500" />
+            ) : (
+              <Moon className="h-4 w-4 text-indigo-600" />
             )}
           </button>
 
@@ -112,87 +131,17 @@ export default function TopNav({
             type="button"
             onClick={() => {
               onCloseMenu();
-              onNewChat();
+              onOpenApiKeys();
             }}
-            aria-label="New chat"
-            title="New chat"
-            className="neu-btn min-h-[44px] w-[44px] sm:min-h-[38px] sm:w-[38px] inline-flex items-center justify-center rounded-xl text-indigo-600 hover:text-indigo-700"
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-white/85 bg-white/70 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-sm backdrop-blur-xl transition hover:bg-white"
           >
-            <SquarePen className="h-4 w-4" />
-          </button>
-
-          <svg
-            width="38"
-            height="38"
-            viewBox="0 0 38 38"
-            fill="none"
-            aria-hidden="true"
-            className="shrink-0 drop-shadow-[0_6px_14px_rgba(79,70,229,0.34)]"
-          >
-            <defs>
-              <linearGradient id="bqSquircleGrad" x1="2" y1="2" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#0EA5E9" />
-                <stop offset="0.38" stopColor="#2563EB" />
-                <stop offset="0.72" stopColor="#4F46E5" />
-                <stop offset="1" stopColor="#9333EA" />
-              </linearGradient>
-              <linearGradient id="bqGlassSheen" x1="4" y1="2" x2="26" y2="28" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#FFFFFF" stopOpacity="0.45" />
-                <stop offset="0.6" stopColor="#FFFFFF" stopOpacity="0.06" />
-                <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <rect x="2" y="2" width="34" height="34" rx="10.5" fill="url(#bqSquircleGrad)" />
-            <rect x="2" y="2" width="34" height="34" rx="10.5" fill="url(#bqGlassSheen)" />
-            <rect
-              x="2.6"
-              y="2.6"
-              width="32.8"
-              height="32.8"
-              rx="10"
-              stroke="white"
-              strokeOpacity="0.45"
-              strokeWidth="1.2"
+            <span
+              className={`h-2 w-2 rounded-full ${
+                sarvamConfigured || sessionSarvamKey ? 'bg-emerald-500' : 'bg-amber-400'
+              }`}
             />
-            {/* Speech-quote bubble with voice waveform bars */}
-            <path
-              d="M11 14.5C11 11.4624 13.4624 9 16.5 9H21.5C24.5376 9 27 11.4624 27 14.5V19.5C27 22.5376 24.5376 25 21.5 25H16.2L11.6 28.4C11.28 28.64 10.82 28.41 10.82 28.01L11 24.2C11 23.1 11 21.1 11 19.5V14.5Z"
-              fill="white"
-              fillOpacity="0.96"
-            />
-            <line x1="15.2" y1="15.2" x2="15.2" y2="19.2" stroke="#4F46E5" strokeWidth="2.1" strokeLinecap="round" />
-            <line x1="19" y1="13" x2="19" y2="21.4" stroke="#2563EB" strokeWidth="2.1" strokeLinecap="round" />
-            <line x1="22.8" y1="14.6" x2="22.8" y2="19.8" stroke="#7C3AED" strokeWidth="2.1" strokeLinecap="round" />
-            {/* AI Sparkle accent */}
-            <path
-              d="M30 6.5L30.8 8.7L33 9.5L30.8 10.3L30 12.5L29.2 10.3L27 9.5L29.2 8.7L30 6.5Z"
-              fill="#FDE047"
-            />
-          </svg>
-          <div>
-            <h1 className="bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-800 dark:from-white dark:via-indigo-200 dark:to-sky-300 bg-clip-text text-base font-extrabold tracking-tight text-transparent sm:text-lg">
-              BolQuote AI
-            </h1>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-600">
-              <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
-              No audio stored. Keys stay in sessionStorage.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="neu-btn min-h-[44px] w-[44px] sm:min-h-[38px] sm:w-[38px] inline-flex items-center justify-center rounded-xl text-slate-800 hover:text-indigo-700"
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4 text-amber-400" />
-            ) : (
-              <Moon className="h-4 w-4 text-indigo-600" />
-            )}
+            <KeyRound className="h-3.5 w-3.5 text-blue-600" />
+            <span>{sarvamConfigured ? 'Sarvam Ready' : 'Sarvam Key'}</span>
           </button>
 
           <div ref={menuRef} className="relative">
@@ -201,16 +150,12 @@ export default function TopNav({
               aria-expanded={menuOpen}
               aria-haspopup="menu"
               onClick={onToggleMenu}
-              className={`min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-200 ${
-                menuOpen
-                  ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-[0_6px_18px_-3px_rgba(79,70,229,0.45),inset_0_1px_0_rgba(255,255,255,0.4)]'
-                  : 'neu-btn text-slate-800 hover:text-indigo-700'
-              }`}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-white/85 bg-white/70 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-sm backdrop-blur-xl transition hover:bg-white"
             >
               <Menu className="h-4 w-4" />
               <span>Menu</span>
               <ChevronDown
-                className={`h-3.5 w-3.5 opacity-70 transition-transform duration-200 ${
+                className={`h-3.5 w-3.5 opacity-70 transition-transform ${
                   menuOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -219,80 +164,26 @@ export default function TopNav({
             {menuOpen && (
               <div
                 role="menu"
-                className="glass-popover thin-scroll absolute right-0 top-12 z-40 w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto rounded-2xl p-4 text-slate-900 ring-1 ring-slate-900/5"
+                className="absolute right-0 top-12 z-40 w-72 rounded-2xl border border-white/85 bg-white/95 p-4 text-slate-900 backdrop-blur-2xl shadow-2xl ring-1 ring-slate-900/5"
               >
-                <div className="mb-3 space-y-2 border-b border-white/70 pb-3">
-                  <div className="glass-sub flex items-center justify-between gap-2 rounded-xl px-3 py-2">
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">Quote Mode</div>
-                      <div className="text-[10px] text-slate-500">
-                        {quoteMode === 'B2B_PROJECT' ? 'B2B Project' : 'B2C Retail'}
-                      </div>
-                    </div>
-                    <Segmented
-                      ariaLabel="Quote mode"
-                      value={quoteMode}
-                      onChange={onSwitchQuoteMode}
-                      options={[
-                        { value: 'B2C_FAST', label: 'B2C' },
-                        { value: 'B2B_PROJECT', label: 'B2B' },
-                      ]}
-                    />
+                <div className="glass-sub rounded-xl p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Cpu className="h-3.5 w-3.5 text-blue-600" />
+                      {engineMode === 'sarvam' ? 'Sarvam 105B Active' : 'Built-in Fallback'}
+                    </span>
+                    <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">
+                      {sarvamConfigured || sessionSarvamKey ? 'Cloud Ready' : 'Zero-Key'}
+                    </span>
                   </div>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onCloseMenu();
-                      onOpenApiKeys();
-                    }}
-                    className="neu-btn w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 hover:text-indigo-700"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
-                      <span>API Keys</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-600">
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          sessionApiKey || sessionSarvamKey
-                            ? 'bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.7)]'
-                            : 'bg-indigo-300'
-                        }`}
-                      />
-                      {sessionApiKey || sessionSarvamKey ? 'Configured' : 'Key not set'}
-                    </span>
-                  </button>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    {engineMode === 'sarvam'
+                      ? 'Saaras v4 + Sarvam 105B + Bulbul v4 Flash.'
+                      : `Deterministic fallback (${engineReason}).`}
+                  </p>
                 </div>
 
-                <div>
-                  <div className="glass-sub flex items-center justify-between gap-2 rounded-xl px-3 py-2.5">
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">History Recording</div>
-                      <div className="text-[10px] text-slate-500">
-                        {historyRecordingEnabled
-                          ? 'Saving revisions & chat history'
-                          : 'Paused (temporary chat mode)'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={historyRecordingEnabled}
-                      onClick={onToggleHistoryRecording}
-                      className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition ${
-                        historyRecordingEnabled
-                          ? 'border border-blue-200 bg-blue-600 text-white shadow-sm'
-                          : 'border border-slate-300 bg-white/80 text-slate-600'
-                      }`}
-                    >
-                      {historyRecordingEnabled ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/70 pt-3">
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -300,7 +191,7 @@ export default function TopNav({
                       onCloseMenu();
                     }}
                     disabled={undoCount === 0}
-                    className="neu-btn min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 disabled:opacity-40"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
                   >
                     <Undo2 className="h-3.5 w-3.5" />
                     Undo{undoCount > 0 ? ` (${undoCount})` : ''}
@@ -311,7 +202,7 @@ export default function TopNav({
                       onClearData();
                       onCloseMenu();
                     }}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-300/80 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 shadow-[0_4px_12px_rgba(220,38,38,0.12),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-md transition hover:bg-red-500/25 active:scale-[0.98]"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Clear data

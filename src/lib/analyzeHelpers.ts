@@ -1,7 +1,12 @@
 import { ALL_CATALOG_ITEMS } from '@/data/catalog';
 import { ALL_CUSTOMERS, B2B_PAST_QUOTES } from '@/data/customers';
 import { AnalyzeContext } from './fallbackParser';
-import { CommandType, ParsedCommand, ParsedSpeechResult } from './marginEngine';
+import {
+  CommandType,
+  ParsedCommand,
+  ParsedSpeechResult,
+  SarvamLanguageCode,
+} from './marginEngine';
 
 export const VALID_COMMANDS = new Set<CommandType>([
   'create_quote',
@@ -34,57 +39,71 @@ export const VALID_COMMANDS = new Set<CommandType>([
 
 export const VALID_SKUS = new Set(ALL_CATALOG_ITEMS.map((c) => c.sku.toUpperCase()));
 
-export const GEMINI_RESPONSE_SCHEMA = {
-  type: 'OBJECT',
+export const ALLOWED_SARVAM_LANGS = new Set<SarvamLanguageCode>([
+  'en-IN',
+  'ta-IN',
+  'hi-IN',
+  'te-IN',
+  'kn-IN',
+  'ml-IN',
+  'bn-IN',
+  'mr-IN',
+  'gu-IN',
+  'pa-IN',
+  'od-IN',
+]);
+
+export const SARVAM_COMMAND_JSON_SCHEMA = {
+  type: 'object',
   properties: {
-    transcript: { type: 'STRING' },
+    transcript: { type: 'string' },
     detectedLanguage: {
-      type: 'STRING',
+      type: 'string',
       enum: ['en', 'ta', 'hi', 'mixed'],
     },
     detected_language: {
-      type: 'STRING',
-      enum: ['ta-IN', 'hi-IN', 'en-IN'],
+      type: 'string',
+      enum: Array.from(ALLOWED_SARVAM_LANGS),
     },
-    confirmation_text: { type: 'STRING' },
-    confidence: { type: 'NUMBER' },
+    confirmation_text: { type: 'string' },
+    confidence: { type: 'number' },
     commands: {
-      type: 'ARRAY',
+      type: 'array',
       items: {
-        type: 'OBJECT',
+        type: 'object',
         properties: {
           type: {
-            type: 'STRING',
+            type: 'string',
             enum: Array.from(VALID_COMMANDS),
           },
-          customerQuery: { type: 'STRING' },
-          customerName: { type: 'STRING' },
-          customerArea: { type: 'STRING' },
-          customerPhone: { type: 'STRING' },
-          customerGstin: { type: 'STRING' },
-          customerProject: { type: 'STRING' },
-          sku: { type: 'STRING' },
-          qty: { type: 'NUMBER' },
-          rowIndex: { type: 'NUMBER' },
+          customerQuery: { type: 'string' },
+          customerName: { type: 'string' },
+          customerArea: { type: 'string' },
+          customerPhone: { type: 'string' },
+          customerGstin: { type: 'string' },
+          customerProject: { type: 'string' },
+          sku: { type: 'string' },
+          qty: { type: 'number' },
+          rowIndex: { type: 'number' },
           costField: {
-            type: 'STRING',
+            type: 'string',
             enum: ['material', 'labour', 'travel', 'other'],
           },
-          amount: { type: 'NUMBER' },
-          percent: { type: 'NUMBER' },
-          requested_discount_pct: { type: 'NUMBER' },
-          requested_discount_amount: { type: 'NUMBER' },
-          what_if: { type: 'BOOLEAN' },
-          taxInclusive: { type: 'BOOLEAN' },
+          amount: { type: 'number' },
+          percent: { type: 'number' },
+          requested_discount_pct: { type: 'number' },
+          requested_discount_amount: { type: 'number' },
+          what_if: { type: 'boolean' },
+          taxInclusive: { type: 'boolean' },
           quoteMode: {
-            type: 'STRING',
+            type: 'string',
             enum: ['B2C_FAST', 'B2B_PROJECT'],
           },
           rateDirection: {
-            type: 'STRING',
+            type: 'string',
             enum: ['same', 'up', 'down'],
           },
-          missingPricePrompt: { type: 'STRING' },
+          missingPricePrompt: { type: 'string' },
         },
         required: ['type'],
       },
@@ -95,20 +114,22 @@ export const GEMINI_RESPONSE_SCHEMA = {
 
 export function toBcp47Language(
   lang: 'en' | 'ta' | 'hi' | 'mixed' | string | undefined
-): 'ta-IN' | 'hi-IN' | 'en-IN' {
-  if (lang === 'ta' || lang === 'ta-IN') return 'ta-IN';
-  if (lang === 'hi' || lang === 'hi-IN') return 'hi-IN';
+): SarvamLanguageCode {
+  if (lang && ALLOWED_SARVAM_LANGS.has(lang as SarvamLanguageCode)) {
+    return lang as SarvamLanguageCode;
+  }
+  if (lang === 'ta') return 'ta-IN';
+  if (lang === 'hi') return 'hi-IN';
   return 'en-IN';
 }
 
 /**
- * Builds the Gemini prompt.
+ * Builds the Sarvam 105B prompt.
  * SECURITY & DETERMINISM: Sends ONLY the transcript + compact catalog
  * (sku, name, unit, aliases — NO costs or prices) + recent client/quote names and ids.
  */
-export function buildGeminiPrompt(
-  transcript: string | undefined,
-  isAudio: boolean,
+export function buildSarvamPrompt(
+  transcript: string,
   context?: AnalyzeContext
 ): string {
   const compactCatalog = ALL_CATALOG_ITEMS.map((c) => ({
@@ -132,22 +153,25 @@ export function buildGeminiPrompt(
 
   return [
     'You are BolQuote AI command parser for an Indian MSME quoting copilot.',
-    isAudio
-      ? 'Listen to the attached audio clip. Auto-detect the spoken language (en, ta, hi, or mixed — including Tanglish and Hinglish) and set detected_language (ta-IN|hi-IN|en-IN). Return a clean `transcript`, `commands` array, and a one-sentence `confirmation_text`.'
-      : 'Auto-detect the language of the owner text (en, ta, hi, or mixed), return structured `commands`, echo `transcript`, set `detected_language` (ta-IN|hi-IN|en-IN), and a one-sentence `confirmation_text`.',
+    'Parse the owner text (which may be in English, Tamil, Hindi, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, or code-mixed Tanglish/Hinglish) into structured JSON.',
+    'Set `detected_language` to the matching BCP-47 code (en-IN, ta-IN, hi-IN, te-IN, kn-IN, ml-IN, bn-IN, mr-IN, gu-IN, pa-IN, od-IN) and `detectedLanguage` to en|ta|hi|mixed.',
+    'Write a friendly, concise one-sentence `confirmation_text` in the SAME language the user spoke.',
     'STRICT RULES:',
+    '- Emit a `commands` array containing one entry per action in the transcript.',
+    '- Use `create_quote` (with `customerQuery`) when a customer is named, `add_item` (with `sku`, `qty`) for each catalog item, and `apply_discount` (with `requested_discount_pct` or `requested_discount_amount`, plus `what_if: true` if hypothetical) for discounts.',
+    '- Use `quote_mode` ONLY when switching B2C/B2B (`quoteMode`), and `tax_mode` ONLY when switching GST included/excluded (`taxInclusive`).',
     '- NEVER calculate prices, GST, discounts, totals, margin, profit or payments.',
     '- NEVER invent SKUs or prices. Map items ONLY to one of the SKU IDs in the catalog below.',
-    '- For discount commands, output ONLY requested_discount_pct or requested_discount_amount (+ what_if: true if "what if").',
+    '- Respond with valid JSON only matching the schema.',
     `Catalog (sku, name, unit, aliases ONLY): ${JSON.stringify(compactCatalog)}`,
     `Customers: ${JSON.stringify(compactCustomers)}`,
     `Past Quotes: ${JSON.stringify(recentQuotes)}`,
     `Context: ${JSON.stringify(context ?? {})}`,
-    ...(transcript ? [`Transcript: ${JSON.stringify(transcript)}`] : []),
+    `Transcript: ${JSON.stringify(transcript)}`,
   ].join('\n');
 }
 
-export function sanitizeGeminiResponse(
+export function sanitizeLlmResponse(
   raw: unknown,
   fallback: ParsedSpeechResult,
   fallbackTranscript: string
@@ -166,7 +190,6 @@ export function sanitizeGeminiResponse(
 
     const cmd: ParsedCommand = { type: c.type as CommandType };
 
-    // Reject unknown SKUs: if sku is provided on an item command and isn't in VALID_SKUS, skip the command
     if (typeof c.sku === 'string' && c.sku.trim()) {
       const normalizedSku = c.sku.trim().toUpperCase();
       if (!VALID_SKUS.has(normalizedSku)) {
@@ -272,10 +295,9 @@ export function sanitizeGeminiResponse(
       : fallback.detectedLanguage;
 
   const detected_language =
-    obj.detected_language === 'ta-IN' ||
-    obj.detected_language === 'hi-IN' ||
-    obj.detected_language === 'en-IN'
-      ? obj.detected_language
+    typeof obj.detected_language === 'string' &&
+    ALLOWED_SARVAM_LANGS.has(obj.detected_language as SarvamLanguageCode)
+      ? (obj.detected_language as SarvamLanguageCode)
       : toBcp47Language(detectedLanguage);
 
   const confirmation_text =
@@ -297,7 +319,7 @@ export function sanitizeGeminiResponse(
 
 // Best-effort per-IP rate limiting when using server env keys
 const ENV_KEY_RATE_LIMIT_WINDOW_MS = 60_000;
-const ENV_KEY_RATE_LIMIT_MAX = 20;
+const ENV_KEY_RATE_LIMIT_MAX = 30;
 const ipRateMap = new Map<string, { count: number; resetAt: number }>();
 
 export function checkEnvKeyRateLimit(ip: string): boolean {

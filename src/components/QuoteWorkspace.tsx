@@ -133,7 +133,12 @@ export default function QuoteWorkspace({
   const [finalPriceDraft, setFinalPriceDraft] = useState('');
   const [discountDraft, setDiscountDraft] = useState('');
   const [discountMode, setDiscountMode] = useState<'pct' | 'amt'>('pct');
+  const [customerPhoneDraft, setCustomerPhoneDraft] = useState(customer.phone ?? '');
   const [qrDataUrl, setQrDataUrl] = useState('');
+
+  useEffect(() => {
+    setCustomerPhoneDraft(customer.phone ?? '');
+  }, [customer.id, customer.phone]);
 
   useEffect(() => {
     setSelectedSku(getDropdownCatalogForMode(quoteMode)[0].sku);
@@ -284,13 +289,15 @@ export default function QuoteWorkspace({
       `Note: ${isB2B ? 'ESTIMATE - NOT A TAX INVOICE.' : 'Commercial quote only, not a tax invoice.'} Verify HSN/GST with your CA.`,
     ].join('\n');
 
-    const phone = (customer.phone ?? '').replace(/\D/g, '');
+    const phone = customerPhoneDraft.replace(/\D/g, '');
     const base = phone ? `https://wa.me/${phone}` : 'https://wa.me/';
     return `${base}?text=${encodeURIComponent(msg)}`;
   };
 
+  const businessWaDisplay = process.env.NEXT_PUBLIC_BUSINESS_WHATSAPP || '8667359809';
+
   const numericCellInputClass =
-    'neu-input rounded-lg px-2 py-1 text-right text-xs tabular-nums text-slate-900';
+    'rounded-md border border-slate-200/90 bg-white/80 px-2 py-1 text-right text-xs tabular-nums text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none';
 
   return (
     <div className="space-y-4">
@@ -312,7 +319,7 @@ export default function QuoteWorkspace({
                 <div
                   role="group"
                   aria-label="B2B margin floor"
-                  className="neu-track inline-flex items-center rounded-xl p-0.5 text-[11px] font-bold"
+                  className="inline-flex items-center rounded-lg border border-white/90 bg-white/75 p-0.5 text-[11px] font-bold"
                 >
                   <span className="px-2 text-slate-600">Floor:</span>
                   {([15, 20, 25] as const).map((pct) => (
@@ -320,11 +327,10 @@ export default function QuoteWorkspace({
                       key={pct}
                       type="button"
                       onClick={() => onChangeB2bFloorPct(pct)}
-                      className={`min-h-[36px] rounded-[10px] px-2.5 py-1 transition-all duration-200 ${
-                        b2bFloorPct === pct
-                          ? 'bg-gradient-to-b from-slate-800 to-slate-900 text-white shadow-[0_3px_10px_rgba(15,23,42,0.24)]'
-                          : 'text-slate-700 hover:text-slate-900'
-                      }`}
+                      className={`min-h-[36px] rounded-md px-2.5 py-1 transition ${b2bFloorPct === pct
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'text-slate-700 hover:text-slate-900'
+                        }`}
                     >
                       {pct}%
                     </button>
@@ -333,11 +339,10 @@ export default function QuoteWorkspace({
                 <button
                   type="button"
                   onClick={() => onToggleB2bMarginOverride20(!b2bMarginOverride20)}
-                  className={`min-h-[36px] rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
-                    b2bMarginOverride20
-                      ? 'border border-blue-500/40 bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
-                      : 'neu-btn text-slate-700'
-                  }`}
+                  className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${b2bMarginOverride20
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-white/90 bg-white/75 text-slate-700 hover:bg-white'
+                    }`}
                 >
                   {b2bMarginOverride20 ? '20% Margin Override: ON' : 'Flat 20% Margin Override'}
                 </button>
@@ -347,27 +352,25 @@ export default function QuoteWorkspace({
             <div
               role="group"
               aria-label="GST pricing mode"
-              className="neu-track inline-flex rounded-xl p-0.5 text-[11px] font-semibold"
+              className="inline-flex rounded-lg border border-white/90 bg-white/75 p-0.5 text-[11px] font-semibold"
             >
               <button
                 type="button"
                 onClick={() => onToggleTaxInclusive(true)}
-                className={`rounded-[10px] px-2.5 py-1 transition-all duration-200 ${
-                  taxInclusive
-                    ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-[0_3px_10px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.35)]'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`rounded-md px-2.5 py-1 transition ${taxInclusive
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 GST Included
               </button>
               <button
                 type="button"
                 onClick={() => onToggleTaxInclusive(false)}
-                className={`rounded-[10px] px-2.5 py-1 transition-all duration-200 ${
-                  !taxInclusive
-                    ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-[0_3px_10px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.35)]'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`rounded-md px-2.5 py-1 transition ${!taxInclusive
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 GST Excluded
               </button>
@@ -376,7 +379,7 @@ export default function QuoteWorkspace({
               aria-label="Select customer"
               value={customer.id}
               onChange={(e) => onSelectCustomer(e.target.value)}
-              className="neu-input rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900"
+              className="rounded-lg border border-white/90 bg-white/75 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
             >
               {modeCustomers.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -413,9 +416,8 @@ export default function QuoteWorkspace({
           <div className="glass-sub rounded-xl px-3 py-2.5">
             <div className="text-[11px] text-slate-500">Customer Dues</div>
             <div
-              className={`mt-0.5 text-base font-bold tabular-nums ${
-                pendingUdhaar > 0 ? 'text-rose-700' : 'text-slate-900'
-              }`}
+              className={`mt-0.5 text-base font-bold tabular-nums ${pendingUdhaar > 0 ? 'text-rose-700' : 'text-slate-900'
+                }`}
             >
               {formatINR(pendingUdhaar, 0)}
             </div>
@@ -453,7 +455,7 @@ export default function QuoteWorkspace({
               aria-label="Add item from catalog"
               value={selectedSku}
               onChange={(e) => setSelectedSku(e.target.value)}
-              className="neu-input max-w-[230px] rounded-xl px-2.5 py-1.5 text-xs text-slate-900"
+              className="max-w-[230px] rounded-lg border border-white/90 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
             >
               {modeCatalog.map((item) => (
                 <option key={item.sku} value={item.sku}>
@@ -464,7 +466,7 @@ export default function QuoteWorkspace({
             <button
               type="button"
               onClick={handleAddCatalogItem}
-              className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:from-blue-500 hover:to-blue-700 active:scale-[0.98]"
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
             >
               <Plus className="h-3.5 w-3.5" />
               Add
@@ -713,11 +715,10 @@ export default function QuoteWorkspace({
                           onChange={(e) =>
                             updateLineField(line.id, 'materialCost', e.target.value)
                           }
-                          className={`w-[74px] rounded-lg px-1.5 py-1 text-right text-xs tabular-nums ${
-                            line.materialCost === null
-                              ? 'border border-rose-400 bg-rose-50/90 text-rose-800 shadow-[inset_2px_2px_4px_rgba(225,29,72,0.08)] focus:border-rose-500 focus:outline-none'
-                              : 'neu-input text-slate-900'
-                          }`}
+                          className={`w-[74px] rounded-md border px-1.5 py-1 text-right text-xs tabular-nums focus:border-blue-500 focus:outline-none ${line.materialCost === null
+                            ? 'border-rose-400 bg-rose-50 text-rose-800'
+                            : 'border-slate-200/90 bg-white/80 text-slate-900'
+                            }`}
                         />
                       </td>
                       <td className="py-2.5 px-1 text-right">
@@ -763,13 +764,12 @@ export default function QuoteWorkspace({
                         {line.hsn}
                       </td>
                       <td
-                        className={`py-2.5 px-1 text-right font-bold tabular-nums ${
-                          !line.costCounted
-                            ? 'text-slate-400'
-                            : line.lineProfit >= 0
+                        className={`py-2.5 px-1 text-right font-bold tabular-nums ${!line.costCounted
+                          ? 'text-slate-400'
+                          : line.lineProfit >= 0
                             ? 'text-emerald-700'
                             : 'text-rose-700'
-                        }`}
+                          }`}
                       >
                         {line.costCounted ? formatINR(line.lineProfit, 0) : 'Add cost'}
                       </td>
@@ -805,31 +805,25 @@ export default function QuoteWorkspace({
                     onChange={(e) =>
                       onUpdateExtraExpenses(Math.max(0, parseFloat(e.target.value) || 0))
                     }
-                    className="neu-input w-24 rounded-lg px-2.5 py-1 text-right tabular-nums"
+                    className="w-24 rounded-md border border-slate-200/90 bg-white/85 px-2.5 py-1 text-right tabular-nums focus:border-blue-500 focus:outline-none"
                   />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="neu-track inline-flex rounded-lg p-0.5 text-[10px] font-semibold">
+                  <div className="inline-flex rounded-md border border-slate-200/90 bg-white/85 p-0.5 text-[10px] font-semibold">
                     <button
                       type="button"
                       onClick={() => setDiscountMode('pct')}
-                      className={`rounded-md px-1.5 py-0.5 transition ${
-                        discountMode === 'pct'
-                          ? 'bg-slate-900 text-white shadow-sm'
-                          : 'text-slate-600'
-                      }`}
+                      className={`rounded px-1.5 py-0.5 ${discountMode === 'pct' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                        }`}
                     >
                       %
                     </button>
                     <button
                       type="button"
                       onClick={() => setDiscountMode('amt')}
-                      className={`rounded-md px-1.5 py-0.5 transition ${
-                        discountMode === 'amt'
-                          ? 'bg-slate-900 text-white shadow-sm'
-                          : 'text-slate-600'
-                      }`}
+                      className={`rounded px-1.5 py-0.5 ${discountMode === 'amt' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                        }`}
                     >
                       ₹
                     </button>
@@ -840,7 +834,7 @@ export default function QuoteWorkspace({
                     placeholder={discountMode === 'pct' ? 'Discount %' : 'Discount ₹'}
                     value={discountDraft}
                     onChange={(e) => setDiscountDraft(e.target.value)}
-                    className="neu-input w-28 rounded-lg px-2.5 py-1 text-xs tabular-nums"
+                    className="w-28 rounded-md border border-slate-200/90 bg-white/85 px-2.5 py-1 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -855,7 +849,7 @@ export default function QuoteWorkspace({
                         setDiscountDraft('');
                       }
                     }}
-                    className="neu-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                    className="rounded-lg border border-slate-300 bg-white/90 px-2.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white"
                   >
                     Apply Discount
                   </button>
@@ -863,7 +857,7 @@ export default function QuoteWorkspace({
                     <button
                       type="button"
                       onClick={() => onUpdateDiscount({ pct: null, amount: null })}
-                      className="rounded-xl border border-rose-200 bg-rose-500/15 px-2 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/25"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
                     >
                       Clear
                     </button>
@@ -877,7 +871,7 @@ export default function QuoteWorkspace({
                     placeholder="Final deal ₹ (incl. GST)"
                     value={finalPriceDraft}
                     onChange={(e) => setFinalPriceDraft(e.target.value)}
-                    className="neu-input w-44 rounded-lg px-2.5 py-1 text-xs tabular-nums"
+                    className="w-44 rounded-md border border-slate-200/90 bg-white/85 px-2.5 py-1 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -888,7 +882,7 @@ export default function QuoteWorkspace({
                         setFinalPriceDraft('');
                       }
                     }}
-                    className="rounded-xl bg-gradient-to-b from-slate-800 to-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.2)] transition hover:from-slate-700 hover:to-slate-900 active:scale-[0.98]"
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
                   >
                     Set Final Price
                   </button>
@@ -1047,7 +1041,7 @@ export default function QuoteWorkspace({
                         });
                         onQuoteSaved('pdf');
                       }}
-                      className="neu-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900"
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/90 bg-white/80 px-3 py-2 text-xs font-semibold text-slate-900 transition hover:bg-white"
                     >
                       <FileDown className="h-4 w-4 text-blue-600" />
                       Download PDF
@@ -1056,12 +1050,31 @@ export default function QuoteWorkspace({
                       href={buildWhatsAppLink()}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() => onQuoteSaved('whatsapp')}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
                     >
                       <MessageCircle className="h-4 w-4 text-emerald-400" />
-                      Share via wa.me
+                      Share via WhatsApp
                     </a>
+                  </div>
+
+                  {/* Customer WhatsApp Number & Honest Sharing Note */}
+                  <div className="mt-2 rounded-lg border border-slate-200/80 bg-white/70 p-2.5 text-[11px] space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="wa-customer-phone" className="font-semibold text-slate-800">
+                        Customer WhatsApp #:
+                      </label>
+                      <input
+                        id="wa-customer-phone"
+                        type="tel"
+                        value={customerPhoneDraft}
+                        onChange={(e) => setCustomerPhoneDraft(e.target.value)}
+                        placeholder="9198XXXXXXXX"
+                        className="w-36 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    <p className="text-slate-600 leading-snug">
+                      Owner business #: <strong className="text-slate-800">{businessWaDisplay}</strong>. Browser sharing opens the WhatsApp account signed in on your device (manual send — not auto-marked as sent).
+                    </p>
                   </div>
                 </div>
               </div>
